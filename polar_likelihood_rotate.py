@@ -36,8 +36,8 @@ def polar_likelihood_rotate(param,ci,si,mu,t,tref,area_ratio,count_bg):
     Returns
     -------
     float
-        Value of the polarization likelihood under a rotating EVPA model.
-        If Muller's method fails to converge, returns infinity.
+        Herman's polarization statistic S = -2 ln L, up to
+        parameter-independent additive constants.
 
     Notes
     -----
@@ -123,9 +123,8 @@ def polar_likelihood_rotate_polarbg(param,ci,si,cj,sj,mu,mu_bg,t,tref,area_ratio
     Returns
     -------
     float
-        Value of the polarization likelihood for a rotating EVPA model 
-        with background polarization included. If Muller's method fails 
-        to converge, returns infinity.
+        Herman's polarization statistic S = -2 ln L, up to
+        parameter-independent additive constants.
 
     Notes
     -----
@@ -175,56 +174,6 @@ def polar_likelihood_rotate_polarbg(param,ci,si,cj,sj,mu,mu_bg,t,tref,area_ratio
     else: 
         raise TypeError("likelihood must be an np.ndarray, list, or float... but it is {0}".format(type(likelihood)))
 
-def polar_likelihood_pvar(params, ci, si, mu, t, tref, area_ratio, count_bg):
-    '''
-    Compute the polarization likelihood for a model where the 
-    polarization degree (PD) varies linearly with time.
 
-    Parameters
-    ----------
-    params : list or tuple of floats
-        Model parameters [q, u, p_rate]:
-        - q : normalized Stokes parameter Q/I at reference time.
-        - u : normalized Stokes parameter U/I at reference time.
-        - p_rate : linear rate of change of polarization degree with time.
-    ci : array_like
-        Cosine terms of photon azimuthal angles.
-    si : array_like
-        Sine terms of photon azimuthal angles.
-    mu : float
-        Instrument modulation factor.
-    t : array_like
-        Photon arrival times.
-    tref : float
-        Reference time for applying polarization evolution.
-    area_ratio : float
-        Ratio of source to background extraction areas.
-    count_bg : int or float
-        Number of background counts.
-
-    Returns
-    -------
-    float
-        Log-likelihood value for the time-varying polarization model.
-
-    Notes
-    -----
-    - Defines a time-dependent polarization degree:
-          p(t) = sqrt(q² + u²) + p_rate * (t - tref)
-    - Clips `p(t)` to remain within the physical range [0, 1].
-    - Current implementation uses a placeholder Gaussian likelihood:
-          L = -0.5 Σ [ (p(t) - mean(p(t)))² / var(p(t)) ]
-      which should be replaced with a full polarization likelihood 
-      consistent with IXPE event distributions.
-    '''
-    q, u, p_rate = params
-    delta_t = t - tref
-    p_t = np.sqrt(q**2 + u**2) + p_rate * delta_t  # Evolving polarization fraction
-    p_t = np.clip(p_t, 0, 1)  # Ensure valid range
-
-    # Compute likelihood (replace with your actual calculation)
-    likelihood = -0.5 * np.sum((p_t - np.mean(p_t))**2 / np.var(p_t))
-
-    return likelihood
 
 

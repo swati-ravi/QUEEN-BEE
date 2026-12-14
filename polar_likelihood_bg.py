@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import division, print_function
 import numpy as np  
-from utils_2 import mullers_method
+import utils_2
 from tqdm import tqdm
 from likelihood_bg_weights import likelihood_bg_weights, likelihood_polarbg_weights
 

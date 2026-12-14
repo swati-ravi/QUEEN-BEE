@@ -189,9 +189,9 @@ class PolarLikelihoodBG(bilby.core.likelihood.Likelihood):
         - Retrieves `q` and `u` from `self.parameters`. If unset, they 
           default to 0.0 (unpolarized).
         - Calls `polar_likelihood_bg` to compute the likelihood.
-        - Returns the negative of that likelihood so the result can be 
-          used directly in statistical frameworks (e.g., nested sampling, 
-          MCMC) where higher values correspond to better fits.
+        - Returns the negative of that likelihood so the result can be
+        used directly in statistical frameworks (e.g., nested sampling,
+        MCMC) where higher values correspond to better fits.
         '''
         q = self.parameters['q'] if self.parameters['q'] is not None else 0.0
         u = self.parameters['u'] if self.parameters['u'] is not None else 0.0
@@ -199,7 +199,7 @@ class PolarLikelihoodBG(bilby.core.likelihood.Likelihood):
         likelihood = polar_likelihood_bg.polar_likelihood_bg(q, u,
                                          self.ci, self.si, self.mu,
                                          self.area_ratio, self.count_bg)
-        return -likelihood
+        return -0.5 * likelihood
 
 class PolarLikelihood_PolarBG(bilby.core.likelihood.Likelihood):
     def __init__(self, ci, si, cj, sj, mu, mu_bg, area_ratio, count_bg):
@@ -261,9 +261,8 @@ class PolarLikelihood_PolarBG(bilby.core.likelihood.Likelihood):
         - Calls `polar_likelihood_polarbg` with the stored source and 
           background Stokes parameters, event terms, and instrument 
           configuration.
-        - Returns the negative of the likelihood value so that higher 
-          values correspond to better fits, consistent with statistical 
-          frameworks (e.g., nested sampling, MCMC).
+        - Converts Herman's statistic S = -2 ln L to the
+        log-likelihood ln L by multiplying by -0.5.
         - Free parameters include both source polarization (`q`, `u`) 
           and background polarization (`qb`, `ub`).
         '''
@@ -271,7 +270,7 @@ class PolarLikelihood_PolarBG(bilby.core.likelihood.Likelihood):
                                         self.parameters['qb'], self.parameters['ub'],
                                          self.ci, self.si, self.cj, self.sj, self.mu, self.mu_bg,
                                          self.area_ratio, self.count_bg)
-        return -likelihood 
+        return -0.5 * likelihood
 
 class PolarLikelihoodRotate(bilby.core.likelihood.Likelihood):
     def __init__(self, ci, si, mu, t, tref, area_ratio, count_bg):
@@ -305,7 +304,7 @@ class PolarLikelihoodRotate(bilby.core.likelihood.Likelihood):
         - Designed for likelihood evaluation in time-dependent EVPA 
           rotation models (e.g., detecting smooth angle swings).
         '''
-        super(PolarLikelihoodRotate, self).__init__(parameters={'q': None, 'u': None, 'r': None})
+        super(PolarLikelihoodRotate, self).__init__(parameters={'q': None, 'u': None, 'rotrate': None})
         self.ci = ci
         self.si = si
         self.mu = mu
@@ -332,9 +331,8 @@ class PolarLikelihoodRotate(bilby.core.likelihood.Likelihood):
                          converted internally to degrees per second.
         - Calls `polar_likelihood_rotate` with the current parameters,
           photon arrival times, and instrument configuration.
-        - Returns the negative likelihood so that higher values indicate
-          better fits, consistent with statistical samplers 
-          (e.g., MCMC, nested sampling).
+        - Converts Herman's statistic S = -2 ln L to the
+        log-likelihood ln L by multiplying by -0.5.
         '''
         q = self.parameters['q']
         u = self.parameters['u']
@@ -342,7 +340,7 @@ class PolarLikelihoodRotate(bilby.core.likelihood.Likelihood):
         
         likelihood = polar_likelihood_rotate.polar_likelihood_rotate([q, u, r/86400], self.ci, self.si, self.mu, self.t, self.tref, self.area_ratio, self.count_bg)
         
-        return -likelihood
+        return -0.5 * likelihood
 
 class PolarLikelihoodRotate_PolarBG(bilby.core.likelihood.Likelihood):
     def __init__(self, ci, si, cj, sj, mu, mu_bg, t, tref, area_ratio, count_bg):
@@ -385,7 +383,7 @@ class PolarLikelihoodRotate_PolarBG(bilby.core.likelihood.Likelihood):
           time-dependent EVPA rotation and background polarization 
           must be modeled simultaneously.
         '''
-        super(PolarLikelihoodRotate_PolarBG, self).__init__(parameters={'q': None, 'u': None, 'qb': None, 'ub': None, 'r': None})
+        super(PolarLikelihoodRotate_PolarBG, self).__init__(parameters={'q': None, 'u': None,'qb': None, 'ub': None, 'rotrate': None})
         self.ci = ci
         self.si = si
         self.cj = cj 
@@ -417,9 +415,8 @@ class PolarLikelihoodRotate_PolarBG(bilby.core.likelihood.Likelihood):
                        internally to degrees per second.
         - Calls `polar_likelihood_rotate_polarbg` with the current 
           parameters, photon event information, and instrument configuration.
-        - Returns the negative likelihood so that higher values correspond 
-          to better fits, consistent with statistical samplers 
-          (e.g., MCMC, nested sampling).
+        - Converts Herman's statistic S = -2 ln L to the
+        log-likelihood ln L by multiplying by -0.5.
         '''
         q = self.parameters['q']
         u = self.parameters['u']
@@ -429,81 +426,4 @@ class PolarLikelihoodRotate_PolarBG(bilby.core.likelihood.Likelihood):
         
         likelihood = polar_likelihood_rotate.polar_likelihood_rotate_polarbg([q, u, qb, ub, r/86400], self.ci, self.si, self.cj, self.sj, self.mu, self.mu_bg, self.t, self.tref, self.area_ratio, self.count_bg)
         
-        return -likelihood
-
-
-class PolarLikelihoodPVar(bilby.core.likelihood.Likelihood):
-    def __init__(self, ci, si, mu, t, tref, area_ratio, count_bg):
-        '''
-        Initialize a likelihood object for modeling polarization with a 
-        linearly time-varying polarization degree (PD).
-
-        Parameters
-        ----------
-        ci : array_like
-            Cosine terms of photon azimuthal angles (cos(2ψ)), assumed constant.
-        si : array_like
-            Sine terms of photon azimuthal angles (sin(2ψ)), assumed constant.
-        mu : float or array_like
-            Instrument modulation factor(s).
-        t : array_like
-            Photon arrival times.
-        tref : float
-            Reference time about which PD variation is defined.
-        area_ratio : float
-            Ratio of source to background extraction areas.
-        count_bg : int or float
-            Number of background counts.
-
-        Notes
-        -----
-        - Inherits from `PolarLikelihoodPVar`.
-        - Defines free parameters:
-           - `q`, `u`      : reference Stokes parameters (Q/I, U/I).
-            - `p_rate`      : linear rate of change of polarization degree.
-        - Intended for scenarios where the polarization degree evolves 
-          smoothly with time while EVPA remains fixed.
-        '''
-        super(PolarLikelihoodPVar, self).__init__(parameters={'q': None, 'u': None, 'p_rate': None})
-        self.ci = ci
-        self.si = si
-        self.mu = mu
-        self.t = t
-        self.tref = tref
-        self.area_ratio = area_ratio
-        self.count_bg = count_bg
-
-    def log_likelihood(self):
-        '''
-         Compute the log-likelihood for a model with linearly time-varying 
-        polarization degree (PD).
-
-        Returns
-        -------
-        float
-            Log-likelihood value evaluated at the current parameter values
-            (`q`, `u`, `p_rate`).
-
-        Notes
-        -----
-        - Retrieves parameters from `self.parameters`:
-            - `q`, `u`      : reference Stokes parameters (Q/I, U/I).
-            - `p_rate`      : linear PD variation rate in units of 
-                          degrees per day, converted internally 
-                          to per-second.
-        - Calls `polar_likelihood_pvar` with the current parameters, 
-          photon arrival times, and instrument configuration.
-       - Returns the negative likelihood so that higher values correspond 
-          to better fits, consistent with statistical samplers 
-          (e.g., MCMC, nested sampling).
-        '''
-        q = self.parameters['q']
-        u = self.parameters['u']
-        p_rate = self.parameters['p_rate']
-
-        likelihood = polar_likelihood_rotate.polar_likelihood_pvar(
-            [q, u, p_rate / 86400],  # Convert rate to per-day units
-            self.ci, self.si, self.mu, self.t, self.tref, self.area_ratio, self.count_bg
-        )
-
-        return -likelihood
+        return -0.5 * likelihood

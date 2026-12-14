@@ -1,7 +1,7 @@
 # QUEEN-BEE  
 **Q-U Event-by-Event Nested sampling for Bayesian EVPA Evolution** 
 
-Version: `3.2`  
+Version: `3.3`  
 Authors: Swati Ravi, Mason Ng, Herman Marshall  
 
 ---
@@ -16,6 +16,10 @@ The package provides three baseline models for polarization:
 - **Rotating** (`scout_rot`) – constant polarization degree with a linearly rotating EVPA over time  
 
 QUEEN-BEE is intended for scientific use only and comes with **ABSOLUTELY NO WARRANTY**.  
+
+### Important update in Version 3.3
+
+Version 3.3 corrects a factor-of-two error in the log-likelihood supplied to the Bayesian sampler. Previous versions returned the negative of Herman's polarization statistic (S = −2 ln L), rather than converting it to the log-likelihood (ln L). This correction leaves maximum-likelihood estimates unchanged but affects posterior distributions, credible intervals, Bayesian evidences, and Bayes factors. Users are advised to rerun analyses performed with affected versions using fresh sampler output directories.
 
 ---
 
