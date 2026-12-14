@@ -19,7 +19,7 @@ import matplotlib.pyplot as plt
 from utils_2 import PolarLikelihoodBG, PolarLikelihoodRotate, PolarLikelihood_PolarBG, PolarLikelihoodRotate_PolarBG
 import argparse
 
-__version__ = "3.2"  
+__version__ = "3.3"  
 
 WELCOME_BANNER = f"""
 ============================================================
@@ -313,7 +313,7 @@ def scout_unpolar():
         priors=priors,
         sampler="dynesty",
         nlive=100,
-        outdir= source + "_scout_unpolar",
+        outdir= source + "_scout_unpolar_v3.3",
         label="unpolarized"
     )
 
@@ -359,7 +359,7 @@ def scout_const():
     # Define prior for parameters q and u on the unit circle
     uniform_circular_prior = PriorDict(dictionary=dict(q=Uniform(-1, 1),u=Uniform(-1, 1),r=Constraint(0, 1)),conversion_function=convert_to_radial)
     likelihood = PolarLikelihoodBG(evtqq,evtuu,mu1,area_ratios[0],nbg)
-    result = bilby.run_sampler(likelihood,uniform_circular_prior,sampler="dynesty",nlive=100,outdir=source + "_scout_const")
+    result = bilby.run_sampler(likelihood,uniform_circular_prior,sampler="dynesty",nlive=100,outdir=source + "_scout_const_v3.3")
 
     median_q = np.percentile(result.samples[:,0],50)
     lower_q = np.percentile(result.samples[:,0],5)
@@ -412,7 +412,7 @@ def scout_rot():
     uniform_circular_prior = PriorDict(dictionary=dict(q=Uniform(-1, 1),u=Uniform(-1, 1),r=Constraint(0, 1),rotrate=Uniform(-200,200)),conversion_function=convert_to_radial)
     #uniform_circular_prior = PriorDict(dictionary=dict(q=Uniform(0.05, 0.10),u=Uniform(0.1, 0.2),r=Constraint(0, 1)),conversion_function=convert_to_radial)
     likelihood = PolarLikelihoodRotate(evtqq,evtuu,mu1,ttimes,tref,area_ratios[0],nbg)
-    result = bilby.run_sampler(likelihood,uniform_circular_prior,sampler="dynesty",nlive=100,outdir=source + "scout_rot")
+    result = bilby.run_sampler(likelihood,uniform_circular_prior,sampler="dynesty",nlive=100,outdir=source + "scout_rot_v3.3")
 
     median_q = np.percentile(result.samples[:,0],50)
     lower_q = np.percentile(result.samples[:,0],5)
