@@ -52,7 +52,7 @@ def polar_likelihood_bg(q,u,ci,si,mu,area_ratio,count_bg):
 
     args = (q,u,ci,si,mu,area_ratio,count_bg)
     kwargs = {'q': q, 'u': u, 'ci': ci, 'si': si, 'mu': mu, 'area_ratio': area_ratio, 'count_bg': count_bg}
-    muller_result = mullers_method(func=likelihood_bg_weights, xi=n0_input, double=True, itmax=1000000, stop=0, tol=0.01/n0_est, **kwargs) #original tolerance was 0.01/n0_est
+    muller_result = utils_2.mullers_method(func=likelihood_bg_weights, xi=n0_input, double=True, itmax=1000000, stop=0, tol=0.01/n0_est, **kwargs) #original tolerance was 0.01/n0_est
     n0_solution = muller_result.root if muller_result.converged else None
 
     if muller_result.converged:
@@ -130,7 +130,7 @@ def polar_likelihood_polarbg(q,u,qb,ub,ci,si,cj,sj,mu,mu_bg,area_ratio,count_bg)
 
     args = (q,u,qb,ub,ci,si,mu,area_ratio,count_bg)
     kwargs = {'q': q, 'u': u, 'qb': qb, 'ub': ub, 'ci': ci, 'si': si, 'mu': mu, 'area_ratio': area_ratio, 'count_bg': count_bg}
-    muller_result = mullers_method(func=likelihood_polarbg_weights, xi=n0_input, double=True, itmax=500, stop=0, tol=0.01/n0_est, **kwargs) #original tolerance was 0.01/n0_est
+    muller_result = utils_2.mullers_method(func=likelihood_polarbg_weights, xi=n0_input, double=True, itmax=500, stop=0, tol=0.01/n0_est, **kwargs) #original tolerance was 0.01/n0_est
     n0_solution = muller_result.root if muller_result.converged else None
 
     if muller_result.converged:
