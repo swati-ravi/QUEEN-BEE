@@ -150,3 +150,53 @@ def polarization_priors(psi0_deg=None, sigma_deg=None,
         )
 
     return priors
+
+def pd_energy_priors(psi0_deg=None, sigma_deg=None):
+    """
+    Construct normalized priors for energy-dependent PD.
+
+    The reference polarization follows the same prior as the
+    constant-polarization model. A dimensionless slope parameter
+    is sampled uniformly within its physically allowed range.
+    """
+    priors = polarization_priors(psi0_deg, sigma_deg)
+
+    priors["p_rate_fraction"] = Uniform(
+        -1, 1, name="p_rate_fraction"
+    )
+
+    return priors
+
+
+def pd_energy_slope(p2, p_rate_fraction, energy_half_range,
+                    p_rate_max=0.5):
+    """
+    Convert the dimensionless PD slope parameter into a physical
+    polarization degree slope.
+
+    Parameters
+    ----------
+    p2 : float or array_like
+        Squared polarization degree at the reference energy.
+    p_rate_fraction : float or array_like
+        Dimensionless slope parameter between -1 and 1.
+    energy_half_range : float
+        Half-width of the energy band in keV.
+    p_rate_max : float, optional
+        Maximum absolute polarization degree slope per keV.
+
+    Returns
+    -------
+    float or ndarray
+        Physical PD slope in polarization fraction per keV.
+    """
+    if energy_half_range <= 0 or p_rate_max <= 0:
+        raise ValueError("Energy range and slope limit must be positive.")
+
+    p0 = np.sqrt(p2)
+
+    physical_limit = np.minimum(p0, 1 - p0) / energy_half_range
+
+    slope_limit = np.minimum(physical_limit, p_rate_max)
+
+    return p_rate_fraction * slope_limit

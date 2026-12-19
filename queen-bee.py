@@ -16,9 +16,9 @@ import copy
 import dynesty
 import corner
 import matplotlib.pyplot as plt
-from utils_2 import PolarLikelihoodBG, PolarLikelihoodRotate, PolarLikelihood_PolarBG, PolarLikelihoodRotate_PolarBG, PolarLikelihoodPolarCoordinates
+from utils_2 import PolarLikelihoodBG, PolarLikelihoodRotate, PolarLikelihood_PolarBG, PolarLikelihoodRotate_PolarBG, PolarLikelihoodPolarCoordinates, PolarLikelihoodEnergyRotate, PolarLikelihoodPDEnergy, PolarLikelihoodPDEnergyCoordinates
 import argparse
-from polarization_priors import polarization_priors, stokes_from_polar
+from polarization_priors import polarization_priors, stokes_from_polar, pd_energy_priors, pd_energy_slope
 from pathlib import Path
 import json
 
@@ -273,7 +273,7 @@ def setup(tmin=None,tmax=None):
     r_max = np.array([reg]) #arcsec; default source region size
     area_source = np.pi * r_max**2
 
-    return r_max, r, evtq, evtu, evtq_bg, evtu_bg, wt1, mu2, mu_bg, mu1, mu0, nbg, nbg_wt, area_source/area_bg, times
+    return r_max, r, evtq, evtu, evtq_bg, evtu_bg, wt1, mu2, mu_bg, mu1, mu0, nbg, nbg_wt, area_source/area_bg, times, energy
 
 def scout_unpolar(outdir=None):
     """
@@ -558,12 +558,206 @@ def scout_polar_prior(rotating=False, psi0_deg=None, sigma_deg=None, rotrate_max
 
     return result
 
+def scout_energy_rot(rotrate_max=200, safemode=False, nlive=500, outdir=None):
+    """
+    Perform Bayesian inference for linearly energy-dependent EVPA
+    with constant polarization degree.
+
+    Parameters
+    ----------
+    rotrate_max : float, optional
+        Maximum absolute EVPA rotation rate in degrees per keV.
+    safemode : bool, optional
+        Use the numerically safeguarded likelihood.
+    nlive : int, optional
+        Number of live points used by the nested sampler.
+    outdir : str, optional
+        Output directory for the Bayesian analysis.
+
+    Returns
+    -------
+    bilby.core.result.Result
+        Nested-sampling results, including posterior samples
+        and Bayesian evidence.
+    """
+    if not np.isfinite(rotrate_max) or rotrate_max <= 0:
+        raise ValueError("Rotation-rate limit must be positive.")
+
+    eref = 0.5 * (np.min(energies) + np.max(energies))
+
+    priors = PriorDict(
+        dictionary=dict(
+            q=Uniform(-1, 1),
+            u=Uniform(-1, 1),
+            r=Constraint(0, 1),
+            rotrate_e=Uniform(-rotrate_max, rotrate_max)
+        ),
+        conversion_function=convert_to_radial
+    )
+
+    likelihood = PolarLikelihoodEnergyRotate(
+        evtqq, evtuu, mu1, energies, eref,
+        area_ratios[0], nbg, safemode=safemode
+    )
+
+    safe_tag = "_safe" if safemode else ""
+
+    if outdir is None:
+        outdir = (
+            f"{source}_scout_energy_rot{safe_tag}_"
+            f"rotmax{rotrate_max:g}_v{__version__}"
+        )
+
+    if Path(outdir).exists():
+        raise FileExistsError(
+            f"Output directory already exists: {outdir}"
+        )
+
+    result = bilby.run_sampler(
+        likelihood=likelihood,
+        priors=priors,
+        sampler="dynesty",
+        nlive=nlive,
+        outdir=outdir,
+        label="energy_rotating",
+        resume=False
+    )
+
+    posterior = result.posterior
+
+    posterior["pd"] = np.hypot(posterior["q"], posterior["u"])
+    posterior["pa"] = (
+        0.5 * np.rad2deg(
+            np.arctan2(posterior["u"], posterior["q"])
+        ) + 90
+    ) % 180 - 90
+
+    posterior.to_csv(
+        Path(outdir) / "posterior_stokes.csv", index=False
+    )
+
+    print(f"Reference energy: {eref:.3f} keV")
+
+    for param in ["q", "u", "rotrate_e"]:
+        lo, med, hi = posterior[param].quantile([0.05, 0.5, 0.95])
+        print(f"{param} = {med:.6f} +{hi-med:.6f} -{med-lo:.6f}")
+
+    print(f"Log-evidence: {result.log_evidence:.3f} "
+          f"+/- {result.log_evidence_err:.3f}")
+
+    return result
+
+def scout_pd_energy(p_rate_max=0.5, safemode=False, psi0_deg=None, sigma_deg=None, nlive=500, outdir=None):
+    """
+    Perform Bayesian inference for linearly energy-dependent
+    polarization degree with constant EVPA.
+
+    Parameters
+    ----------
+    p_rate_max : float, optional
+        Maximum absolute PD slope in polarization fraction per keV.
+    safemode : bool, optional
+        Use the numerically safeguarded likelihood.
+    psi0_deg : float, optional
+        Central EVPA of the informative prior in degrees.
+    sigma_deg : float, optional
+        Width of the informative EVPA prior in degrees.
+    nlive : int, optional
+        Number of live points used by the nested sampler.
+    outdir : str, optional
+        Output directory for the Bayesian analysis.
+
+    Returns
+    -------
+    bilby.core.result.Result
+        Nested-sampling results, including posterior samples
+        and Bayesian evidence.
+    """
+    if not np.isfinite(p_rate_max) or p_rate_max <= 0:
+        raise ValueError("PD slope limit must be positive.")
+
+    eref = 0.5 * (emin + emax)
+    energy_half_range = 0.5 * (emax - emin)
+
+    priors = pd_energy_priors(psi0_deg, sigma_deg)
+
+    base_likelihood = PolarLikelihoodPDEnergy(
+        evtqq, evtuu, mu1, energies, eref,
+        area_ratios[0], nbg, safemode=safemode
+    )
+
+    likelihood = PolarLikelihoodPDEnergyCoordinates(
+        base_likelihood, energy_half_range, p_rate_max
+    )
+
+    safe_tag = "_safe" if safemode else ""
+
+    if psi0_deg is None:
+        prior_tag = "agnostic"
+    else:
+        prior_tag = f"pa{psi0_deg:g}_sigma{sigma_deg:g}"
+
+    if outdir is None:
+        outdir = (
+            f"{source}_scout_pd_energy{safe_tag}_{prior_tag}_"
+            f"pmax{p_rate_max:g}_v{__version__}"
+        )
+
+    if Path(outdir).exists():
+        raise FileExistsError(
+            f"Output directory already exists: {outdir}"
+        )
+
+    result = bilby.run_sampler(
+        likelihood=likelihood,
+        priors=priors,
+        sampler="dynesty",
+        nlive=nlive,
+        outdir=outdir,
+        label="pd_energy",
+        resume=False
+    )
+
+    posterior = result.posterior
+
+    posterior["q"], posterior["u"] = stokes_from_polar(
+        posterior["p2"].to_numpy(),
+        posterior["psi_deg"].to_numpy()
+    )
+
+    posterior["pd"] = np.sqrt(posterior["p2"])
+    posterior["pa"] = (posterior["psi_deg"] + 90) % 180 - 90
+
+    posterior["p_rate_e"] = pd_energy_slope(
+        posterior["p2"].to_numpy(),
+        posterior["p_rate_fraction"].to_numpy(),
+        energy_half_range,
+        p_rate_max
+    )
+
+    posterior.to_csv(
+        Path(outdir) / "posterior_stokes.csv", index=False
+    )
+
+    print(f"Reference energy: {eref:.3f} keV")
+
+    for param in ["q", "u", "p_rate_e"]:
+        lo, med, hi = posterior[param].quantile([0.05, 0.5, 0.95])
+        print(f"{param} = {med:.6f} +{hi-med:.6f} -{med-lo:.6f}")
+
+    print(f"Log-evidence: {result.log_evidence:.3f} "
+          f"+/- {result.log_evidence_err:.3f}")
+
+    return result
+
 MODEL_FUNCS = {
     "unpolarized": scout_unpolar,
     "constant": scout_const,
     "rotating": scout_rot,
     "constant-prior": scout_polar_prior,
     "rotating-prior": scout_polar_prior,
+    "energy-rotating": scout_energy_rot,
+    "pd-energy": scout_pd_energy,
 }
 
 if __name__ == "__main__":
@@ -612,8 +806,26 @@ if __name__ == "__main__":
         "--outdir", type=str, default=None,
         help="Custom output directory for the new prior-based models"
     )
+
+    parser.add_argument(
+        "--energy-rotrate-max", type=float, default=200,
+        help="Maximum absolute EVPA rotation rate in degrees/keV"
+    )
+
+    parser.add_argument(
+        "--safemode", action="store_true",
+        help="Use the numerically safeguarded likelihood"
+    )
+
+    parser.add_argument(
+        "--pd-rate-max", type=float, default=0.5,
+        help="Maximum absolute PD slope in polarization fraction per keV"
+    )
     
     args = parser.parse_args()
+    
+    if args.safemode and args.model not in ("energy-rotating", "pd-energy"):
+        parser.error("--safemode is currently supported only for energy-dependent models")
 
     logger.setLevel(logging.DEBUG if args.verbose else logging.INFO)
 
@@ -622,7 +834,7 @@ if __name__ == "__main__":
     print(WELCOME_BANNER)
 
     ##### Getting the outputs from polarization_bg_radii.py
-    r_max, r, evtq, evtu, evtq_bg, evtu_bg, weight, mu2, mu_bg, mu, mu0, nbg, nbg_wt, area_ratios, times = setup()
+    r_max, r, evtq, evtu, evtq_bg, evtu_bg, weight, mu2, mu_bg, mu, mu0, nbg, nbg_wt, area_ratios, times, energy = setup()
     logger.debug(f"area_ratios={area_ratios}, nbg={nbg}")
 
     nsrc, qu_simple, qu_simple_err, qu, qu_err, poln, poln_err, evpa, evpa_err, qu_wt, qu_wt_err, poln_wt, poln_wt_err = polarization_bg_radii(
@@ -655,6 +867,7 @@ if __name__ == "__main__":
     evtuu = evtu[src]
     mu1 = mu2[src]
     ttimes = times[src]
+    energies = energy[src]
 
     logger.info(f'Running model: "{args.model}" …')
     # call the right function
@@ -667,9 +880,28 @@ if __name__ == "__main__":
             nlive=args.nlive,
             outdir=args.outdir
         )
+
+    elif args.model == "energy-rotating":
+        MODEL_FUNCS[args.model](
+            rotrate_max=args.energy_rotrate_max,
+            safemode=args.safemode,
+            nlive=args.nlive,
+            outdir=args.outdir
+        )
+
+    elif args.model == "pd-energy":
+        MODEL_FUNCS[args.model](
+            p_rate_max=args.pd_rate_max,
+            safemode=args.safemode,
+            psi0_deg=args.evpa_center,
+            sigma_deg=args.evpa_sigma,
+            nlive=args.nlive,
+            outdir=args.outdir
+        )
+
     else:
         MODEL_FUNCS[args.model]()
-    logger.info(f'Finished model: "{args.model}".')
+        logger.info(f'Finished model: "{args.model}".')
 
 
 

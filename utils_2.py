@@ -486,3 +486,217 @@ class PolarLikelihoodPolarCoordinates(bilby.Likelihood):
             )
 
         return self.base_likelihood.log_likelihood()
+
+
+class PolarLikelihoodEnergyRotate(bilby.Likelihood):
+    """
+    Bayesian likelihood for linearly energy-dependent EVPA
+    with constant polarization degree.
+
+    Parameters
+    ----------
+    ci, si : array_like
+        Event-level cosine and sine Stokes terms.
+    mu : array_like
+        Event-level modulation factors.
+    energy : array_like
+        Event energies in keV.
+    eref : float
+        Reference energy in keV.
+    area_ratio : float
+        Ratio of source to background extraction areas.
+    count_bg : int
+        Number of background counts.
+    safemode : bool, optional
+        If True, use the numerically safeguarded likelihood.
+
+    Notes
+    -----
+    The parameters q and u describe polarization at the reference
+    energy. The EVPA rotation rate, rotrate_e, is in degrees
+    per keV.
+    """
+
+    def __init__(self, ci, si, mu, energy, eref,
+                 area_ratio, count_bg, safemode=False):
+
+        super().__init__(parameters={
+            "q": None,
+            "u": None,
+            "rotrate_e": None
+        })
+
+        self.ci = ci
+        self.si = si
+        self.mu = mu
+        self.energy = energy
+        self.eref = eref
+        self.area_ratio = area_ratio
+        self.count_bg = count_bg
+        self.safemode = safemode
+
+    def log_likelihood(self):
+        """
+        Return the event-level log-likelihood.
+        """
+        from polar_likelihood_energy_rotate import (
+            polar_likelihood_energy_rotate,
+            polar_likelihood_energy_rotate_safe
+        )
+
+        params = [
+            self.parameters["q"],
+            self.parameters["u"],
+            self.parameters["rotrate_e"]
+        ]
+
+        if self.safemode:
+            likelihood_func = polar_likelihood_energy_rotate_safe
+        else:
+            likelihood_func = polar_likelihood_energy_rotate
+
+        statistic = likelihood_func(
+            params, self.ci, self.si, self.mu,
+            self.energy, self.eref,
+            self.area_ratio, self.count_bg
+        )
+
+        return -0.5 * statistic
+
+class PolarLikelihoodPDEnergy(bilby.Likelihood):
+    """
+    Bayesian likelihood for linearly energy-dependent polarization
+    degree with constant EVPA.
+
+    Parameters
+    ----------
+    ci, si : array_like
+        Event-level cosine and sine Stokes terms.
+    mu : array_like
+        Event-level modulation factors.
+    energy : array_like
+        Event energies in keV.
+    eref : float
+        Reference energy in keV.
+    area_ratio : float
+        Ratio of source to background extraction areas.
+    count_bg : int
+        Number of background counts.
+    safemode : bool, optional
+        If True, use the numerically safeguarded likelihood.
+
+    Notes
+    -----
+    The parameters q and u describe polarization at the reference
+    energy. The polarization degree slope, p_rate_e, is expressed
+    as a polarization fraction per keV.
+    """
+
+    def __init__(self, ci, si, mu, energy, eref,
+                 area_ratio, count_bg, safemode=False):
+
+        super().__init__(parameters={
+            "q": None,
+            "u": None,
+            "p_rate_e": None
+        })
+
+        self.ci = ci
+        self.si = si
+        self.mu = mu
+        self.energy = energy
+        self.eref = eref
+        self.area_ratio = area_ratio
+        self.count_bg = count_bg
+        self.safemode = safemode
+
+    def log_likelihood(self):
+        """
+        Return the event-level log-likelihood.
+        """
+        from polar_likelihood_pd_energy import (
+            polar_likelihood_pd_energy,
+            polar_likelihood_pd_energy_safe
+        )
+
+        params = [
+            self.parameters["q"],
+            self.parameters["u"],
+            self.parameters["p_rate_e"]
+        ]
+
+        if self.safemode:
+            likelihood_func = polar_likelihood_pd_energy_safe
+        else:
+            likelihood_func = polar_likelihood_pd_energy
+
+        statistic = likelihood_func(
+            params, self.ci, self.si, self.mu,
+            self.energy, self.eref,
+            self.area_ratio, self.count_bg
+        )
+
+        return -0.5 * statistic
+
+class PolarLikelihoodPDEnergyCoordinates(bilby.Likelihood):
+    """
+    Perform energy-dependent PD inference in polar coordinates
+    using a physically bounded polarization degree slope.
+
+    Parameters
+    ----------
+    base_likelihood : PolarLikelihoodPDEnergy
+        Underlying event-level likelihood.
+    energy_half_range : float
+        Half-width of the energy band in keV.
+    p_rate_max : float, optional
+        Maximum absolute PD slope in polarization fraction per keV.
+
+    Notes
+    -----
+    Samples are drawn in p2, psi_deg and p_rate_fraction.
+    These are transformed into the reference Stokes parameters
+    and physical PD slope before evaluating the likelihood.
+    """
+
+    def __init__(self, base_likelihood, energy_half_range,
+                 p_rate_max=0.5):
+
+        super().__init__(parameters={
+            "p2": None,
+            "psi_deg": None,
+            "p_rate_fraction": None
+        })
+
+        self.base_likelihood = base_likelihood
+        self.energy_half_range = energy_half_range
+        self.p_rate_max = p_rate_max
+
+    def log_likelihood(self):
+        """
+        Transform parameters and return the event-level log-likelihood.
+        """
+        from polarization_priors import (
+            stokes_from_polar,
+            pd_energy_slope
+        )
+
+        p2 = self.parameters["p2"]
+        psi_deg = self.parameters["psi_deg"]
+
+        q, u = stokes_from_polar(p2, psi_deg)
+
+        p_rate_e = pd_energy_slope(
+            p2,
+            self.parameters["p_rate_fraction"],
+            self.energy_half_range,
+            self.p_rate_max
+        )
+
+        self.base_likelihood.parameters.update(
+            q=q,
+            u=u,
+            p_rate_e=p_rate_e
+        )
+
+        return self.base_likelihood.log_likelihood()
