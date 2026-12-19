@@ -134,9 +134,9 @@ class PolarLikelihoodBG(bilby.core.likelihood.Likelihood):
         Parameters
         ----------
         ci : array_like
-            Cosine terms of photon azimuthal angles (cos(2ψ)).
+            Cosine terms of photon azimuthal angles (cos(2φ)).
         si : array_like
-            Sine terms of photon azimuthal angles (sin(2ψ)).
+            Sine terms of photon azimuthal angles (sin(2φ)).
         mu : float or array_like
             Instrument modulation factor(s).
         area_ratio : float
@@ -144,18 +144,19 @@ class PolarLikelihoodBG(bilby.core.likelihood.Likelihood):
         count_bg : int or float
             Number of background counts.
         fixed_q : float, optional
-            Fixed value of the normalized Stokes parameter Q/I. If provided, 
-            this overrides `q` as a free parameter (e.g., for unpolarized models).
+            Fixed value of the normalized Stokes parameter Q/I.
+            If provided, overrides the sampled parameter value.
         fixed_u : float, optional
-            Fixed value of the normalized Stokes parameter U/I. If provided, 
-            this overrides `u` as a free parameter (e.g., for unpolarized models).
+            Fixed value of the normalized Stokes parameter U/I.
+            If provided, overrides the sampled parameter value.
 
         Notes
         -----
-        - Inherits from `PolarLikelihoodBG`.
+        - Inherits from `bilby.core.likelihood.Likelihood`.
         - By default, `q` and `u` are treated as free parameters in the likelihood.
-        - If `fixed_q` or `fixed_u` are provided, those parameters are locked 
-          to the specified values and removed from the free parameter set.
+        - The optional `fixed_q` and `fixed_u` initialize the parameter values.
+          They do not remove these parameters from the free parameter set or
+          prevent later updates by a sampler.
         - This class is intended for constructing polarization likelihoods 
           that include explicit background correction.
         '''
@@ -168,7 +169,7 @@ class PolarLikelihoodBG(bilby.core.likelihood.Likelihood):
         self.fixed_q = fixed_q
         self.fixed_u = fixed_u
         
-        # If fixed_q and fixed_u are provided, override parameters
+        # Initialize parameter values if supplied.
         if self.fixed_q is not None:
             self.parameters['q'] = self.fixed_q
         if self.fixed_u is not None:
@@ -189,18 +190,20 @@ class PolarLikelihoodBG(bilby.core.likelihood.Likelihood):
         -----
         - Retrieves `q` and `u` from `self.parameters`. If unset, they 
           default to 0.0 (unpolarized).
-        - Calls `polar_likelihood_bg` to compute the likelihood.
-        - Returns the negative of that likelihood so the result can be
-        used directly in statistical frameworks (e.g., nested sampling,
-        MCMC) where higher values correspond to better fits.
+        - Calls `polar_likelihood_bg` to compute the statistic S = -2 ln L.
+        - Converts this statistic to the log-likelihood ln L = -S/2,
+          up to model-independent additive constants.
         '''
-        q = self.parameters['q'] if self.parameters['q'] is not None else 0.0
-        u = self.parameters['u'] if self.parameters['u'] is not None else 0.0
+        q = self.fixed_q if self.fixed_q is not None else self.parameters['q']
+        u = self.fixed_u if self.fixed_u is not None else self.parameters['u']
+
+        q = 0.0 if q is None else q
+        u = 0.0 if u is None else u
         
-        likelihood = polar_likelihood_bg.polar_likelihood_bg(q, u,
+        statistic = polar_likelihood_bg.polar_likelihood_bg(q, u,
                                          self.ci, self.si, self.mu,
                                          self.area_ratio, self.count_bg)
-        return -0.5 * likelihood
+        return -0.5 * statistic
 
 class PolarLikelihood_PolarBG(bilby.core.likelihood.Likelihood):
     def __init__(self, ci, si, cj, sj, mu, mu_bg, area_ratio, count_bg):
@@ -229,7 +232,7 @@ class PolarLikelihood_PolarBG(bilby.core.likelihood.Likelihood):
 
         Notes
         -----
-        - Inherits from `PolarLikelihood_PolarBG`.
+        - Inherits from `bilby.core.likelihood.Likelihood`.
         - By default, the free parameters are:
             - `q`, `u`  : source Stokes parameters (Q/I, U/I).
             - `qb`, `ub`: background Stokes parameters (Q/I, U/I).
@@ -267,11 +270,11 @@ class PolarLikelihood_PolarBG(bilby.core.likelihood.Likelihood):
         - Free parameters include both source polarization (`q`, `u`) 
           and background polarization (`qb`, `ub`).
         '''
-        likelihood = polar_likelihood_bg.polar_likelihood_polarbg(self.parameters['q'], self.parameters['u'],
+        statistic = polar_likelihood_bg.polar_likelihood_polarbg(self.parameters['q'], self.parameters['u'],
                                         self.parameters['qb'], self.parameters['ub'],
                                          self.ci, self.si, self.cj, self.sj, self.mu, self.mu_bg,
                                          self.area_ratio, self.count_bg)
-        return -0.5 * likelihood
+        return -0.5 * statistic
 
 class PolarLikelihoodRotate(bilby.core.likelihood.Likelihood):
     def __init__(self, ci, si, mu, t, tref, area_ratio, count_bg):
@@ -282,15 +285,15 @@ class PolarLikelihoodRotate(bilby.core.likelihood.Likelihood):
         Parameters
        ----------
         ci : array_like
-            Cosine terms of photon azimuthal angles (cos(2ψ)).
+            Cosine terms of photon azimuthal angles (cos(2φ)).
         si : array_like
-            Sine terms of photon azimuthal angles (sin(2ψ)).
+            Sine terms of photon azimuthal angles (sin(2φ)).
         mu : float or array_like
             Instrument modulation factor(s).
         t : array_like
-            Photon arrival times.
+            Photon arrival times in seconds.
        tref : float
-            Reference time about which the EVPA rotation is defined.
+            Reference time in seconds, in the same frame as the event times.
         area_ratio : float
             Ratio of source to background extraction areas.
         count_bg : int or float
@@ -298,10 +301,10 @@ class PolarLikelihoodRotate(bilby.core.likelihood.Likelihood):
 
         Notes
         -----
-        - Inherits from `PolarLikelihoodRotate`.
+        - Inherits from `bilby.core.likelihood.Likelihood`.
         - Defines free parameters:
             - `q`, `u` : source Stokes parameters (Q/I, U/I).
-            - `r`     : EVPA rotation rate in degrees per unit time.
+            - `rotrate`: EVPA rotation rate in degrees per day.
         - Designed for likelihood evaluation in time-dependent EVPA 
           rotation models (e.g., detecting smooth angle swings).
         '''
@@ -337,11 +340,11 @@ class PolarLikelihoodRotate(bilby.core.likelihood.Likelihood):
         '''
         q = self.parameters['q']
         u = self.parameters['u']
-        r = self.parameters['rotrate']
+        rotrate = self.parameters['rotrate']
         
-        likelihood = polar_likelihood_rotate.polar_likelihood_rotate([q, u, r/86400], self.ci, self.si, self.mu, self.t, self.tref, self.area_ratio, self.count_bg)
+        statistic = polar_likelihood_rotate.polar_likelihood_rotate([q, u, rotrate/86400], self.ci, self.si, self.mu, self.t, self.tref, self.area_ratio, self.count_bg)
         
-        return -0.5 * likelihood
+        return -0.5 * statistic
 
 class PolarLikelihoodRotate_PolarBG(bilby.core.likelihood.Likelihood):
     def __init__(self, ci, si, cj, sj, mu, mu_bg, t, tref, area_ratio, count_bg):
@@ -365,7 +368,7 @@ class PolarLikelihoodRotate_PolarBG(bilby.core.likelihood.Likelihood):
         mu_bg : float or array_like
             Modulation factor(s) for background events.
         t : array_like
-            Photon arrival times.
+            Photon arrival times in seconds.
         tref : float
             Reference time about which EVPA rotation is defined.
         area_ratio : float
@@ -379,7 +382,7 @@ class PolarLikelihoodRotate_PolarBG(bilby.core.likelihood.Likelihood):
         - Defines free parameters:
             - `q`, `u`   : source Stokes parameters (Q/I, U/I).
             - `qb`, `ub` : background Stokes parameters (Q/I, U/I).
-            - `r`        : EVPA rotation rate in degrees per unit time.
+            - `rotrate`: EVPA rotation rate in degrees per day.
         - Designed for likelihood evaluation in scenarios where both 
           time-dependent EVPA rotation and background polarization 
           must be modeled simultaneously.
@@ -423,11 +426,11 @@ class PolarLikelihoodRotate_PolarBG(bilby.core.likelihood.Likelihood):
         u = self.parameters['u']
         qb = self.parameters['qb']
         ub = self.parameters['ub']
-        r = self.parameters['rotrate']
+        rotrate = self.parameters['rotrate']
         
-        likelihood = polar_likelihood_rotate.polar_likelihood_rotate_polarbg([q, u, qb, ub, r/86400], self.ci, self.si, self.cj, self.sj, self.mu, self.mu_bg, self.t, self.tref, self.area_ratio, self.count_bg)
+        statistic = polar_likelihood_rotate.polar_likelihood_rotate_polarbg([q, u, qb, ub, rotrate/86400], self.ci, self.si, self.cj, self.sj, self.mu, self.mu_bg, self.t, self.tref, self.area_ratio, self.count_bg)
         
-        return -0.5 * likelihood
+        return -0.5 * statistic
 
 class PolarLikelihoodPolarCoordinates(bilby.Likelihood):
     """

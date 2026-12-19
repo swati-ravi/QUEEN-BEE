@@ -54,8 +54,7 @@ def stokes_from_polar(p2, psi_deg):
     return q, u
 
 
-def polarization_priors(psi0_deg=None, sigma_deg=None,
-                        rotrate_max=None):
+def polarization_priors(psi0_deg=None, sigma_deg=None, rotrate_max=None):
     """
     Construct normalized polarization priors for Bayesian inference
     with optional external constraints on the EVPA.
@@ -168,8 +167,7 @@ def pd_energy_priors(psi0_deg=None, sigma_deg=None):
     return priors
 
 
-def pd_energy_slope(p2, p_rate_fraction, energy_half_range,
-                    p_rate_max=0.5):
+def pd_energy_slope(p2, p_rate_fraction, energy_half_range, p_rate_max=0.5):
     """
     Convert the dimensionless PD slope parameter into a physical
     polarization degree slope.

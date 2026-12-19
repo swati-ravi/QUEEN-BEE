@@ -88,12 +88,8 @@ def convert_to_radial(parameters):
 
     Notes
     -----
-    - This function is typically used for defining conditional priors 
-      in `bilby` analyses (see: 
-      https://lscsoft.docs.ligo.org/bilby/conditional_priors.html).
-    - High-precision arithmetic is enabled by setting 
-      `mpmath.mp.dps = 50` for numerical stability in downstream 
-      Bayesian inference.
+    - The radial parameter r is the squared polarization degree,
+      used to constrain the Cartesian prior to the physical Stokes disk.
     '''
     p = parameters.copy()
     p['r'] = p['q']**2 + p['u']**2
@@ -104,14 +100,14 @@ def setup(tmin=None,tmax=None):
     '''
     Load and preprocess IXPE event data with optional time filtering
 
-        Parameters
+    Parameters
     ----------
     tmin : float, optional
         Minimum time (relative to TSTART) for event selection. 
-        If None, no lower time bound is applied.
+        Applied only when both tmin and tmax are specified.
     tmax : float, optional
         Maximum time (relative to TSTART) for event selection. 
-        If None, no upper time bound is applied.
+        Applied only when both tmin and tmax are specified.
 
     Returns
     -------
@@ -146,7 +142,9 @@ def setup(tmin=None,tmax=None):
         - area_ratio : float
             Ratio of source to background extraction areas.
         - times : ndarray
-            Event times relative to TSTART (filtered if `tmin`/`tmax` given).
+            Event times in seconds relative to TSTART.
+        - energy : ndarray
+            Event energies in keV, aligned with the filtered event arrays.
 
     Notes
     -----
@@ -275,6 +273,80 @@ def setup(tmin=None,tmax=None):
 
     return r_max, r, evtq, evtu, evtq_bg, evtu_bg, wt1, mu2, mu_bg, mu1, mu0, nbg, nbg_wt, area_source/area_bg, times, energy
 
+def summarize_result(result, outdir, slope_params=(), tref=None,
+                     eref=None, plot=False):
+    """
+    Save and summarize a polarized-model posterior.
+
+    Parameters
+    ----------
+    result : bilby.core.result.Result
+        Nested-sampling result.
+    outdir : str
+        Analysis output directory.
+    slope_params : tuple of str, optional
+        Physical slope parameters to include in the summary.
+    tref : float, optional
+        Reference time in seconds relative to the first file's TSTART.
+    eref : float, optional
+        Reference energy in keV.
+    plot : bool, optional
+        Generate and display a corner plot.
+    """
+    posterior = result.posterior
+
+    if "p2" in posterior.columns and "psi_deg" in posterior.columns:
+        posterior["q"], posterior["u"] = stokes_from_polar(
+            posterior["p2"].to_numpy(),
+            posterior["psi_deg"].to_numpy()
+        )
+        posterior["pd"] = np.sqrt(posterior["p2"])
+        posterior["pa"] = (posterior["psi_deg"] + 90) % 180 - 90
+    else:
+        posterior["pd"] = np.hypot(posterior["q"], posterior["u"])
+        posterior["pa"] = (
+            0.5 * np.rad2deg(
+                np.arctan2(posterior["u"], posterior["q"])
+            ) + 90
+        ) % 180 - 90
+
+    posterior.to_csv(
+        Path(outdir) / "posterior_stokes.csv", index=False
+    )
+
+    # Preserve the reference coordinate needed to interpret q and u.
+    if tref is not None or eref is not None:
+        metadata = {}
+        if tref is not None:
+            metadata["reference_time_seconds_since_tstart"] = float(tref)
+        if eref is not None:
+            metadata["reference_energy_keV"] = float(eref)
+
+        with open(Path(outdir) / "reference_metadata.json", "w") as f:
+            json.dump(metadata, f, indent=4)
+
+    if tref is not None:
+        print(f"Reference time: {tref:.3f} s relative to TSTART")
+    if eref is not None:
+        print(f"Reference energy: {eref:.3f} keV")
+
+    print("Posterior summary (median and 90% credible interval):")
+    parameters = ["q", "u", *slope_params]
+
+    for param in parameters:
+        lo, med, hi = posterior[param].quantile([0.05, 0.5, 0.95])
+        print(f"{param} = {med:.6f} +{hi-med:.6f} -{med-lo:.6f}")
+
+    print(f"Log-evidence: {result.log_evidence:.3f} "
+          f"+/- {result.log_evidence_err:.3f}")
+
+    if plot:
+        result.plot_corner(parameters=parameters)
+        plt.show()
+
+    return result
+
+
 def scout_unpolar(outdir=None):
     """
     Compute the log-evidence for an exactly unpolarized source.
@@ -301,7 +373,7 @@ def scout_unpolar(outdir=None):
       polarized QUEEN-BEE models.
     - There is no nested-sampling uncertainty in the evidence.
     """
-    n_events = len(evtqq)
+    n_events = len(q_src)
     background = float(area_ratios[0] * nbg)
 
     if n_events == 0:
@@ -329,121 +401,131 @@ def scout_unpolar(outdir=None):
     with open(Path(outdir) / "unpolarized_evidence.json", "w") as f:
         json.dump(results, f, indent=4)
 
-    print("Fixed q = 0.0, Fixed u = 0.0")
-    print(f"Log-evidence: {log_evidence:.3f}")
+    print("Posterior summary (fixed parameters):")
+    print("q = 0.000000 (fixed)")
+    print("u = 0.000000 (fixed)")
+    print(f"Log-evidence: {log_evidence:.3f} +/- 0.000")
 
     return log_evidence
 
-def scout_const():
-    '''
-    Perform Bayesian inference of the normalized Stokes parameters 
-    (q, u) for a constant polarization model using Bilby.
+def scout_const(nlive=500, outdir=None, plot=False):
+    """
+    Perform Bayesian inference for constant polarization.
 
-    This function runs nested sampling with uniform priors on (q, u) 
-    constrained to the unit circle, computes credible intervals, 
-    and visualizes the posterior distributions.
-
-    Returns
-    -------
-    None
-        Prints median and 90% credible intervals for q and u, and 
-        generates a corner plot of the posterior samples.
-
-    Notes
-    -----
-    - Priors:
-        * q ~ Uniform(-1, 1)
-        * u ~ Uniform(-1, 1)
-        * r = q² + u² constrained to [0, 1]
-      with a conversion applied by `convert_to_radial`.
-    - Likelihood:
-        Uses `PolarLikelihoodBG` with background correction.
-    - Sampler:
-        Runs Bilby with the `dynesty` nested sampler:
-            * nlive = 100 live points
-            * Output directory = "{source}_scout_const"
-    - Posterior summaries:
-        * Prints q and u median values with 90% credible intervals.
-        * Generates and displays a corner plot of posterior distributions.
-    '''
-    # Define prior for parameters q and u on the unit circle
-    uniform_circular_prior = PriorDict(dictionary=dict(q=Uniform(-1, 1),u=Uniform(-1, 1),r=Constraint(0, 1)),conversion_function=convert_to_radial)
-    likelihood = PolarLikelihoodBG(evtqq,evtuu,mu1,area_ratios[0],nbg)
-    result = bilby.run_sampler(likelihood,uniform_circular_prior,sampler="dynesty",nlive=100,outdir=f"{source}_scout_const_v{__version__}",)
-
-    median_q = np.percentile(result.samples[:,0],50)
-    lower_q = np.percentile(result.samples[:,0],5)
-    upper_q = np.percentile(result.samples[:,0],95)
-
-    median_u = np.percentile(result.samples[:,1],50)
-    lower_u = np.percentile(result.samples[:,1],5)
-    upper_u = np.percentile(result.samples[:,1],95)
-
-    print('q = {0} +{1} -{2}'.format(median_q,upper_q-median_q,median_q-lower_q))
-    print('u = {0} +{1} -{2}'.format(median_u,upper_u-median_u,median_u-lower_u))
-
-    result.plot_corner()
-    plt.show()
-
-def scout_rot():
-    '''
-    Perform Bayesian inference of normalized Stokes parameters (q, u) and 
-    the EVPA rotation rate using Bilby for a rotating polarization model.
-
-    This function runs nested sampling with uniform priors on q, u, and 
-    rotation rate, computes credible intervals, and visualizes the posterior.
+    Parameters
+    ----------
+    nlive : int, optional
+        Number of live points used by the nested sampler.
+    outdir : str, optional
+        Output directory for the Bayesian analysis.
+    plot : bool, optional
+        Generate and display a corner plot.
 
     Returns
     -------
-    None
-        Prints median values with 90% credible intervals for q, u, and 
-        the EVPA rotation rate, and generates a corner plot of the posteriors.
+    bilby.core.result.Result
+        Nested-sampling results, including posterior samples
+        and Bayesian evidence.
 
     Notes
     -----
-    - Priors:
-        * q ~ Uniform(-1, 1)
-        * u ~ Uniform(-1, 1)
-        * r = q² + u² constrained to [0, 1]
-        * rotrate ~ Uniform(-200, 200) [deg/day]
-    - Reference time `tref` is chosen as the midpoint of the observed times.
-    - Likelihood:
-        Uses `PolarLikelihoodRotate` with background correction and rotation.
-    - Sampler:
-        Runs Bilby with the `dynesty` nested sampler:
-            * nlive = 100 live points
-            * Output directory = "{source}_scout_rot"
-    - Posterior summaries:
-        * Prints q, u, and rotrate with 5th–95th percentile intervals (90% CI).
-        * Generates and displays a corner plot of the posterior samples.
-    '''
-    tref = 0.5 * (np.min(ttimes) + np.max(ttimes))
-    # Define prior for parameters q and u on the unit circle
-    uniform_circular_prior = PriorDict(dictionary=dict(q=Uniform(-1, 1),u=Uniform(-1, 1),r=Constraint(0, 1),rotrate=Uniform(-200,200)),conversion_function=convert_to_radial)
-    #uniform_circular_prior = PriorDict(dictionary=dict(q=Uniform(0.05, 0.10),u=Uniform(0.1, 0.2),r=Constraint(0, 1)),conversion_function=convert_to_radial)
-    likelihood = PolarLikelihoodRotate(evtqq,evtuu,mu1,ttimes,tref,area_ratios[0],nbg)
-    result = bilby.run_sampler(likelihood,uniform_circular_prior,sampler="dynesty",nlive=100,outdir=f"{source}_scout_rot_v{__version__}",)
+    The Cartesian Stokes prior is uniform on the physical unit disk,
+    defined by r = q**2 + u**2 <= 1.
+    """
+    uniform_circular_prior = PriorDict(
+        dictionary=dict(q=Uniform(-1, 1), u=Uniform(-1, 1),
+                        r=Constraint(0, 1)),
+        conversion_function=convert_to_radial
+    )
 
-    median_q = np.percentile(result.samples[:,0],50)
-    lower_q = np.percentile(result.samples[:,0],5)
-    upper_q = np.percentile(result.samples[:,0],95)
+    likelihood = PolarLikelihoodBG(
+        q_src, u_src, mu_src, area_ratios[0], nbg
+    )
 
-    median_u = np.percentile(result.samples[:,1],50)
-    lower_u = np.percentile(result.samples[:,1],5)
-    upper_u = np.percentile(result.samples[:,1],95)
+    if outdir is None:
+        outdir = f"{source}_scout_const_v{__version__}"
 
-    median_r = np.percentile(result.samples[:,2],50)
-    lower_r = np.percentile(result.samples[:,2],5)
-    upper_r = np.percentile(result.samples[:,2],95)
+    if Path(outdir).exists():
+        raise FileExistsError(
+            f"Output directory already exists: {outdir}"
+        )
 
-    print('q = {0} +{1} -{2}'.format(median_q,upper_q-median_q,median_q-lower_q))
-    print('u = {0} +{1} -{2}'.format(median_u,upper_u-median_u,median_u-lower_u))
-    print('rotrate = {0} +{1} -{2}'.format(median_r,upper_r-median_r,median_r-lower_r))
+    result = bilby.run_sampler(
+        likelihood, uniform_circular_prior,
+        sampler="dynesty", nlive=nlive,
+        outdir=outdir, resume=False
+    )
 
-    result.plot_corner(parameters=['q','u','rotrate'])
-    plt.show()
+    return summarize_result(result, outdir, plot=plot)
 
-def scout_polar_prior(rotating=False, psi0_deg=None, sigma_deg=None, rotrate_max=200, nlive=500, outdir=None):
+
+def scout_rot(rotrate_max=200, nlive=500, outdir=None, plot=False):
+    """
+    Perform Bayesian inference for linearly time-dependent EVPA
+    with constant polarization degree.
+
+    Parameters
+    ----------
+    rotrate_max : float, optional
+        Maximum absolute EVPA rotation rate in degrees per day.
+    nlive : int, optional
+        Number of live points used by the nested sampler.
+    outdir : str, optional
+        Output directory for the Bayesian analysis.
+    plot : bool, optional
+        Generate and display a corner plot.
+
+    Returns
+    -------
+    bilby.core.result.Result
+        Nested-sampling results, including posterior samples
+        and Bayesian evidence.
+
+    Notes
+    -----
+    The Cartesian Stokes prior is uniform on the physical unit disk.
+    The reference time is the midpoint of the observed source-event
+    times, measured in seconds relative to TSTART.
+    """
+    if not np.isfinite(rotrate_max) or rotrate_max <= 0:
+        raise ValueError("Rotation-rate limit must be positive.")
+
+    tref = 0.5 * (np.min(time_src) + np.max(time_src))
+
+    uniform_circular_prior = PriorDict(
+        dictionary=dict(q=Uniform(-1, 1), u=Uniform(-1, 1),
+                        r=Constraint(0, 1),
+                        rotrate=Uniform(-rotrate_max, rotrate_max)),
+        conversion_function=convert_to_radial
+    )
+
+    likelihood = PolarLikelihoodRotate(
+        q_src, u_src, mu_src, time_src, tref, area_ratios[0], nbg
+    )
+
+    if outdir is None:
+        rate_tag = "" if rotrate_max == 200 else f"_rotmax{rotrate_max:g}"
+        outdir = f"{source}_scout_rot{rate_tag}_v{__version__}"
+
+    if Path(outdir).exists():
+        raise FileExistsError(
+            f"Output directory already exists: {outdir}"
+        )
+
+    result = bilby.run_sampler(
+        likelihood, uniform_circular_prior,
+        sampler="dynesty", nlive=nlive,
+        outdir=outdir, resume=False
+    )
+
+    return summarize_result(
+        result, outdir, slope_params=("rotrate",), tref=tref, plot=plot
+    )
+
+
+def scout_polar_prior(rotating=False, psi0_deg=None, sigma_deg=None,
+                      rotrate_max=200, nlive=500, outdir=None,
+                      plot=False):
     """
     Perform Bayesian polarization inference using normalized priors
     in polar coordinates.
@@ -464,6 +546,8 @@ def scout_polar_prior(rotating=False, psi0_deg=None, sigma_deg=None, rotrate_max
         Number of live points used by the nested sampler.
     outdir : str, optional
         Output directory for the Bayesian analysis.
+    plot : bool, optional
+        Generate and display a corner plot.
 
     Returns
     -------
@@ -480,12 +564,13 @@ def scout_polar_prior(rotating=False, psi0_deg=None, sigma_deg=None, rotrate_max
     the sampling prior. For rotating models, the prior applies
     to the EVPA at the reference epoch.
     """
+    tref = None
     if rotating:
         model = "rotating"
-        tref = 0.5 * (np.min(ttimes) + np.max(ttimes))
+        tref = 0.5 * (np.min(time_src) + np.max(time_src))
 
         base_likelihood = PolarLikelihoodRotate(
-            evtqq, evtuu, mu1, ttimes, tref,
+            q_src, u_src, mu_src, time_src, tref,
             area_ratios[0], nbg
         )
 
@@ -497,7 +582,7 @@ def scout_polar_prior(rotating=False, psi0_deg=None, sigma_deg=None, rotrate_max
         model = "constant"
 
         base_likelihood = PolarLikelihoodBG(
-            evtqq, evtuu, mu1, area_ratios[0], nbg
+            q_src, u_src, mu_src, area_ratios[0], nbg
         )
 
         priors = polarization_priors(
@@ -538,27 +623,15 @@ def scout_polar_prior(rotating=False, psi0_deg=None, sigma_deg=None, rotrate_max
         resume=False
     )
 
-    # Transform posterior samples into Stokes parameters
-    posterior = result.posterior
-
-    posterior["q"], posterior["u"] = stokes_from_polar(
-        posterior["p2"].to_numpy(),
-        posterior["psi_deg"].to_numpy()
+    return summarize_result(
+        result, outdir,
+        slope_params=("rotrate",) if rotating else (),
+        tref=tref, plot=plot
     )
 
-    posterior["pd"] = np.sqrt(posterior["p2"])
-    posterior["pa"] = (posterior["psi_deg"] + 90) % 180 - 90
 
-    posterior.to_csv(
-        Path(outdir) / "posterior_stokes.csv", index=False
-    )
-
-    print(f"Log-evidence: {result.log_evidence:.3f} "
-          f"+/- {result.log_evidence_err:.3f}")
-
-    return result
-
-def scout_energy_rot(rotrate_max=200, safemode=False, nlive=500, outdir=None):
+def scout_energy_rot(rotrate_max=200, safemode=False, nlive=500,
+                     outdir=None, plot=False):
     """
     Perform Bayesian inference for linearly energy-dependent EVPA
     with constant polarization degree.
@@ -573,6 +646,8 @@ def scout_energy_rot(rotrate_max=200, safemode=False, nlive=500, outdir=None):
         Number of live points used by the nested sampler.
     outdir : str, optional
         Output directory for the Bayesian analysis.
+    plot : bool, optional
+        Generate and display a corner plot.
 
     Returns
     -------
@@ -583,7 +658,7 @@ def scout_energy_rot(rotrate_max=200, safemode=False, nlive=500, outdir=None):
     if not np.isfinite(rotrate_max) or rotrate_max <= 0:
         raise ValueError("Rotation-rate limit must be positive.")
 
-    eref = 0.5 * (np.min(energies) + np.max(energies))
+    eref = 0.5 * (np.min(energy_src) + np.max(energy_src))
 
     priors = PriorDict(
         dictionary=dict(
@@ -596,7 +671,7 @@ def scout_energy_rot(rotrate_max=200, safemode=False, nlive=500, outdir=None):
     )
 
     likelihood = PolarLikelihoodEnergyRotate(
-        evtqq, evtuu, mu1, energies, eref,
+        q_src, u_src, mu_src, energy_src, eref,
         area_ratios[0], nbg, safemode=safemode
     )
 
@@ -623,31 +698,14 @@ def scout_energy_rot(rotrate_max=200, safemode=False, nlive=500, outdir=None):
         resume=False
     )
 
-    posterior = result.posterior
-
-    posterior["pd"] = np.hypot(posterior["q"], posterior["u"])
-    posterior["pa"] = (
-        0.5 * np.rad2deg(
-            np.arctan2(posterior["u"], posterior["q"])
-        ) + 90
-    ) % 180 - 90
-
-    posterior.to_csv(
-        Path(outdir) / "posterior_stokes.csv", index=False
+    return summarize_result(
+        result, outdir, slope_params=("rotrate_e",), eref=eref, plot=plot
     )
 
-    print(f"Reference energy: {eref:.3f} keV")
 
-    for param in ["q", "u", "rotrate_e"]:
-        lo, med, hi = posterior[param].quantile([0.05, 0.5, 0.95])
-        print(f"{param} = {med:.6f} +{hi-med:.6f} -{med-lo:.6f}")
-
-    print(f"Log-evidence: {result.log_evidence:.3f} "
-          f"+/- {result.log_evidence_err:.3f}")
-
-    return result
-
-def scout_pd_energy(p_rate_max=0.5, safemode=False, psi0_deg=None, sigma_deg=None, nlive=500, outdir=None):
+def scout_pd_energy(p_rate_max=0.5, safemode=False, psi0_deg=None,
+                    sigma_deg=None, nlive=500, outdir=None,
+                    plot=False):
     """
     Perform Bayesian inference for linearly energy-dependent
     polarization degree with constant EVPA.
@@ -666,6 +724,8 @@ def scout_pd_energy(p_rate_max=0.5, safemode=False, psi0_deg=None, sigma_deg=Non
         Number of live points used by the nested sampler.
     outdir : str, optional
         Output directory for the Bayesian analysis.
+    plot : bool, optional
+        Generate and display a corner plot.
 
     Returns
     -------
@@ -682,7 +742,7 @@ def scout_pd_energy(p_rate_max=0.5, safemode=False, psi0_deg=None, sigma_deg=Non
     priors = pd_energy_priors(psi0_deg, sigma_deg)
 
     base_likelihood = PolarLikelihoodPDEnergy(
-        evtqq, evtuu, mu1, energies, eref,
+        q_src, u_src, mu_src, energy_src, eref,
         area_ratios[0], nbg, safemode=safemode
     )
 
@@ -720,14 +780,6 @@ def scout_pd_energy(p_rate_max=0.5, safemode=False, psi0_deg=None, sigma_deg=Non
 
     posterior = result.posterior
 
-    posterior["q"], posterior["u"] = stokes_from_polar(
-        posterior["p2"].to_numpy(),
-        posterior["psi_deg"].to_numpy()
-    )
-
-    posterior["pd"] = np.sqrt(posterior["p2"])
-    posterior["pa"] = (posterior["psi_deg"] + 90) % 180 - 90
-
     posterior["p_rate_e"] = pd_energy_slope(
         posterior["p2"].to_numpy(),
         posterior["p_rate_fraction"].to_numpy(),
@@ -735,20 +787,9 @@ def scout_pd_energy(p_rate_max=0.5, safemode=False, psi0_deg=None, sigma_deg=Non
         p_rate_max
     )
 
-    posterior.to_csv(
-        Path(outdir) / "posterior_stokes.csv", index=False
+    return summarize_result(
+        result, outdir, slope_params=("p_rate_e",), eref=eref, plot=plot
     )
-
-    print(f"Reference energy: {eref:.3f} keV")
-
-    for param in ["q", "u", "p_rate_e"]:
-        lo, med, hi = posterior[param].quantile([0.05, 0.5, 0.95])
-        print(f"{param} = {med:.6f} +{hi-med:.6f} -{med-lo:.6f}")
-
-    print(f"Log-evidence: {result.log_evidence:.3f} "
-          f"+/- {result.log_evidence_err:.3f}")
-
-    return result
 
 MODEL_FUNCS = {
     "unpolarized": scout_unpolar,
@@ -793,23 +834,23 @@ if __name__ == "__main__":
     )
 
     parser.add_argument(
-        "--rotrate-max", type=float, default=200,
-        help="Maximum absolute EVPA rotation rate in degrees/day"
+        "--rotrate-max", type=float, default=None,
+        help="Maximum absolute time-dependent EVPA slope in degrees/day (default: 200)"
     )
 
     parser.add_argument(
-        "--nlive", type=int, default=500,
-        help="Number of live points for the new prior-based models"
+        "--nlive", type=int, default=None,
+        help="Number of live points for polarized models (default: 500)"
     )
 
     parser.add_argument(
         "--outdir", type=str, default=None,
-        help="Custom output directory for the new prior-based models"
+        help="Custom output directory for the selected model"
     )
 
     parser.add_argument(
-        "--energy-rotrate-max", type=float, default=200,
-        help="Maximum absolute EVPA rotation rate in degrees/keV"
+        "--energy-rotrate-max", type=float, default=None,
+        help="Maximum absolute energy-dependent EVPA slope in degrees/keV (default: 200)"
     )
 
     parser.add_argument(
@@ -818,14 +859,59 @@ if __name__ == "__main__":
     )
 
     parser.add_argument(
-        "--pd-rate-max", type=float, default=0.5,
-        help="Maximum absolute PD slope in polarization fraction per keV"
+        "--pd-rate-max", type=float, default=None,
+        help="Maximum absolute PD slope in polarization fraction/keV (default: 0.5)"
     )
     
+    parser.add_argument(
+        "--plot", action="store_true",
+        help="Generate and display a posterior corner plot"
+    )
+
     args = parser.parse_args()
-    
+
     if args.safemode and args.model not in ("energy-rotating", "pd-energy"):
         parser.error("--safemode is currently supported only for energy-dependent models")
+
+    if (args.evpa_center is None) != (args.evpa_sigma is None):
+        parser.error("--evpa-center and --evpa-sigma must be specified together")
+
+    if args.evpa_center is not None:
+        if args.model not in ("constant-prior", "rotating-prior", "pd-energy"):
+            parser.error("EVPA prior options are not supported by this model")
+        if not np.isfinite(args.evpa_center):
+            parser.error("--evpa-center must be finite")
+        if not np.isfinite(args.evpa_sigma) or args.evpa_sigma <= 0:
+            parser.error("--evpa-sigma must be finite and positive")
+
+    rate_options = (
+        (args.rotrate_max, "--rotrate-max", ("rotating", "rotating-prior")),
+        (args.energy_rotrate_max, "--energy-rotrate-max", ("energy-rotating",)),
+        (args.pd_rate_max, "--pd-rate-max", ("pd-energy",))
+    )
+
+    for value, option, supported_models in rate_options:
+        if value is not None:
+            if args.model not in supported_models:
+                parser.error(f"{option} is not supported by this model")
+            if not np.isfinite(value) or value <= 0:
+                parser.error(f"{option} must be finite and positive")
+
+    if args.nlive is not None:
+        if args.model == "unpolarized":
+            parser.error("--nlive is not used by the analytical unpolarized model")
+        if args.nlive <= 0:
+            parser.error("--nlive must be positive")
+
+    if args.plot and args.model == "unpolarized":
+        parser.error("--plot is not used by the analytical unpolarized model")
+
+    nlive = 500 if args.nlive is None else args.nlive
+    rotrate_max = 200 if args.rotrate_max is None else args.rotrate_max
+    energy_rotrate_max = (
+        200 if args.energy_rotrate_max is None else args.energy_rotrate_max
+    )
+    p_rate_max = 0.5 if args.pd_rate_max is None else args.pd_rate_max
 
     logger.setLevel(logging.DEBUG if args.verbose else logging.INFO)
 
@@ -846,64 +932,59 @@ if __name__ == "__main__":
     logger.debug(f"poln={poln}, poln_err={poln_err}")
     logger.debug(f"evpa={evpa}, evpa_err={evpa_err}")
 
-    # Derive arrays used by model functions
-    q0 = qu[0, 0]
-    u0 = qu[1, 0]
-    qu_delta = qu_err[0, 0] / 2
-    qu_halfrange = qu_err[0, 0] * 5.0
-
-    qmin = q0 - qu_halfrange
-    qmax = q0 + qu_halfrange
-    nq = int(np.floor((qmax - qmin) / qu_delta + 1 + 0.5))
-    qval = np.arange(nq) * qu_delta + qmin
-
-    umin = u0 - qu_halfrange
-    umax = u0 + qu_halfrange
-    nu = int(np.floor((umax - umin) / qu_delta + 1 + 0.5))
-    uval = np.arange(nu) * qu_delta + umin
-
+    # Select aligned source-region event arrays
     src = np.where(r <= r_max[0])  # r_max is a single element
-    evtqq = evtq[src]
-    evtuu = evtu[src]
-    mu1 = mu2[src]
-    ttimes = times[src]
-    energies = energy[src]
+    q_src = evtq[src]
+    u_src = evtu[src]
+    mu_src = mu2[src]
+    time_src = times[src]
+    energy_src = energy[src]
 
     logger.info(f'Running model: "{args.model}" …')
-    # call the right function
-    if args.model in ("constant-prior", "rotating-prior"):
+    # Call the selected model with the appropriate options.
+    if args.model == "unpolarized":
+        MODEL_FUNCS[args.model](outdir=args.outdir)
+
+    elif args.model == "constant":
+        MODEL_FUNCS[args.model](
+            nlive=nlive, outdir=args.outdir, plot=args.plot
+        )
+
+    elif args.model == "rotating":
+        MODEL_FUNCS[args.model](
+            rotrate_max=rotrate_max, nlive=nlive,
+            outdir=args.outdir, plot=args.plot
+        )
+
+    elif args.model in ("constant-prior", "rotating-prior"):
         MODEL_FUNCS[args.model](
             rotating=(args.model == "rotating-prior"),
             psi0_deg=args.evpa_center,
             sigma_deg=args.evpa_sigma,
-            rotrate_max=args.rotrate_max,
-            nlive=args.nlive,
-            outdir=args.outdir
+            rotrate_max=rotrate_max,
+            nlive=nlive,
+            outdir=args.outdir,
+            plot=args.plot
         )
 
     elif args.model == "energy-rotating":
         MODEL_FUNCS[args.model](
-            rotrate_max=args.energy_rotrate_max,
+            rotrate_max=energy_rotrate_max,
             safemode=args.safemode,
-            nlive=args.nlive,
-            outdir=args.outdir
+            nlive=nlive,
+            outdir=args.outdir,
+            plot=args.plot
         )
 
     elif args.model == "pd-energy":
         MODEL_FUNCS[args.model](
-            p_rate_max=args.pd_rate_max,
+            p_rate_max=p_rate_max,
             safemode=args.safemode,
             psi0_deg=args.evpa_center,
             sigma_deg=args.evpa_sigma,
-            nlive=args.nlive,
-            outdir=args.outdir
+            nlive=nlive,
+            outdir=args.outdir,
+            plot=args.plot
         )
 
-    else:
-        MODEL_FUNCS[args.model]()
-        logger.info(f'Finished model: "{args.model}".')
-
-
-
-
-
+    logger.info(f'Finished model: "{args.model}".')
