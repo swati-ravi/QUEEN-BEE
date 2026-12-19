@@ -13,6 +13,7 @@ import bilby
 import polar_likelihood_bg
 import polar_likelihood_rotate
 from scipy.stats import semicircular
+from polarization_priors import stokes_from_polar
 
 class MullersResult:
     def __init__(self, root, converged):
@@ -427,3 +428,61 @@ class PolarLikelihoodRotate_PolarBG(bilby.core.likelihood.Likelihood):
         likelihood = polar_likelihood_rotate.polar_likelihood_rotate_polarbg([q, u, qb, ub, r/86400], self.ci, self.si, self.cj, self.sj, self.mu, self.mu_bg, self.t, self.tref, self.area_ratio, self.count_bg)
         
         return -0.5 * likelihood
+
+class PolarLikelihoodPolarCoordinates(bilby.Likelihood):
+    """
+    Wrapper for existing QUEEN-BEE likelihoods that enables sampling
+    in polarization degree and EVPA rather than Stokes (q, u) space.
+
+    Parameters
+    ----------
+    base_likelihood : bilby.Likelihood
+        Existing constant or rotating polarization likelihood.
+
+    Notes
+    -----
+    - Samples the squared polarization degree (p2) and EVPA in degrees
+      (psi_deg).
+    - Transforms these parameters into normalized Stokes q and u
+      before evaluating the underlying likelihood.
+    - Preserves the original event-level likelihood and background
+      treatment.
+    - Supports an additional rotation-rate parameter for rotating
+      EVPA models.
+    """
+
+    def __init__(self, base_likelihood):
+        self.base_likelihood = base_likelihood
+
+        parameters = {"p2": None, "psi_deg": None}
+
+        if "rotrate" in base_likelihood.parameters:
+            parameters["rotrate"] = None
+
+        super().__init__(parameters=parameters)
+
+    def log_likelihood(self):
+        """
+        Evaluate the underlying polarization log-likelihood after
+        transforming the sampled polarization parameters into
+        normalized Stokes parameters.
+
+        Returns
+        -------
+        float
+            Event-level log-likelihood.
+        """
+        q, u = stokes_from_polar(
+            self.parameters["p2"],
+            self.parameters["psi_deg"]
+        )
+
+        self.base_likelihood.parameters["q"] = q
+        self.base_likelihood.parameters["u"] = u
+
+        if "rotrate" in self.parameters:
+            self.base_likelihood.parameters["rotrate"] = (
+                self.parameters["rotrate"]
+            )
+
+        return self.base_likelihood.log_likelihood()

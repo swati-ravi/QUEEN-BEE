@@ -16,8 +16,11 @@ import copy
 import dynesty
 import corner
 import matplotlib.pyplot as plt
-from utils_2 import PolarLikelihoodBG, PolarLikelihoodRotate, PolarLikelihood_PolarBG, PolarLikelihoodRotate_PolarBG
+from utils_2 import PolarLikelihoodBG, PolarLikelihoodRotate, PolarLikelihood_PolarBG, PolarLikelihoodRotate_PolarBG, PolarLikelihoodPolarCoordinates
 import argparse
+from polarization_priors import polarization_priors, stokes_from_polar
+from pathlib import Path
+import json
 
 __version__ = "3.3"  
 
@@ -43,17 +46,23 @@ import logging
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 logger = logging.getLogger("queen-bee")
 
-modfact = 'ixpe_d1_obssim20230702_mfact_v013.fits'
-eventdir = '/Users/swatiravi/Downloads/02006801/event_l2/ixpe02006801_det{0}_evt2_v01.fits'
+modfact = 'ixpe_d1_obssim20240101_mfact_v013.fits'
+eventdir = "/Users/swatiravi/Downloads/13p1_test/ixpe03003401_det{0}_evt2_v01_rej_3.fits"
 emin = 2.0
 emax = 8.0
-x_center = 306.12195
-y_center = 302.08328
+x_center = 288.37227
+y_center = 301.97537
 reg = 60
 r_innerbg = 150
 r_outerbg = 300
-source = 'gx13+1'
+source = "13p1_test"
 modfact_directory = '/Users/swatiravi/anaconda3/lib/python3.11/site-packages/ixpeobssim/caldb/ixpe/gpd/cpf/modfact/'
+
+
+
+
+
+
 
 
 mpmath.mp.dps = 50 # decimal digits of precision
@@ -266,63 +275,64 @@ def setup(tmin=None,tmax=None):
 
     return r_max, r, evtq, evtu, evtq_bg, evtu_bg, wt1, mu2, mu_bg, mu1, mu0, nbg, nbg_wt, area_source/area_bg, times
 
-def scout_unpolar():
-    '''
-    Compute the Bayesian log-evidence for an unpolarized source 
-    (q = 0, u = 0) using Bilby nested sampling.
+def scout_unpolar(outdir=None):
+    """
+    Compute the log-evidence for an exactly unpolarized source.
 
-    This function fixes the normalized Stokes parameters q and u 
-    to zero (within narrow Gaussian priors) and evaluates the 
-    background-corrected polarization likelihood with Bilby.
+    Parameters
+    ----------
+    outdir : str, optional
+        Output directory for the unpolarized model.
 
     Returns
     -------
-    None
-        Prints the log-evidence and its uncertainty to stdout. 
-        Results are also written to an output directory.
+    float
+        Log-evidence of the unpolarized model under the existing
+        QUEEN-BEE profile-likelihood formulation.
 
     Notes
     -----
-    - Defines priors:
-        * q ~ N(0, 1e-6)
-        * u ~ N(0, 1e-6)
-      These act as delta-function priors fixing q and u to 0.
-    - Initializes `PolarLikelihoodBG` with fixed q and u.
-    - Runs Bilby with the `dynesty` nested sampler:
-        * nlive = 100 live points
-        * Output directory = "{source}_scout_unpolar"
-        * Label = "unpolarized"
-    - Prints the recovered log-evidence and its uncertainty.
-    - Useful as a baseline (null hypothesis) for model comparison 
-      against polarized models via Bayes factors.
-    '''
-    fixed_q = 0.0
-    fixed_u = 0.0
+    - The normalized Stokes parameters are fixed at q = u = 0.
+    - The source normalization is determined analytically using
+      the observed source-region and background-region counts.
+    - No nested sampling or Gaussian approximation to zero
+      polarization is required.
+    - The same likelihood convention is retained as in the
+      polarized QUEEN-BEE models.
+    - There is no nested-sampling uncertainty in the evidence.
+    """
+    n_events = len(evtqq)
+    background = float(area_ratios[0] * nbg)
 
-    # Define priors using a very narrow Gaussian instead of DeltaFunction
-    priors = PriorDict()
-    priors["q"] = Gaussian(fixed_q, 1e-6)  # Narrow Gaussian to approximate a fixed value
-    priors["u"] = Gaussian(fixed_u, 1e-6)
+    if n_events == 0:
+        raise ValueError("No source-region events available.")
 
-    # Initialize likelihood
-    likelihood = PolarLikelihoodBG(evtqq, evtuu, mu1, area_ratios[0], nbg, fixed_q=fixed_q, fixed_u=fixed_u)
+    n0 = max(0.0, n_events - background)
 
-    # Run Bilby nested sampling to compute log-evidence
-    result = bilby.run_sampler(
-        likelihood=likelihood,
-        priors=priors,
-        sampler="dynesty",
-        nlive=100,
-        outdir=f"{source}_scout_unpolar_v{__version__}",
-        label="unpolarized"
+    log_evidence = float(
+        n_events * np.log(n0 + background) - n0
     )
 
-    # Extract log-evidence and uncertainty
-    log_evidence = result.log_evidence
-    log_evidence_err = result.log_evidence_err
+    if outdir is None:
+        outdir = f"{source}_scout_unpolar_v{__version__}"
 
-    print(f'Fixed q = {fixed_q}, Fixed u = {fixed_u}')
-    print(f'Log-Evidence: {log_evidence:.3f} ± {log_evidence_err:.3f}')
+    Path(outdir).mkdir(parents=True, exist_ok=False)
+
+    results = {
+        "q": 0.0,
+        "u": 0.0,
+        "n0": n0,
+        "log_evidence": log_evidence,
+        "log_evidence_err": 0.0
+    }
+
+    with open(Path(outdir) / "unpolarized_evidence.json", "w") as f:
+        json.dump(results, f, indent=4)
+
+    print("Fixed q = 0.0, Fixed u = 0.0")
+    print(f"Log-evidence: {log_evidence:.3f}")
+
+    return log_evidence
 
 def scout_const():
     '''
@@ -433,10 +443,127 @@ def scout_rot():
     result.plot_corner(parameters=['q','u','rotrate'])
     plt.show()
 
+def scout_polar_prior(rotating=False, psi0_deg=None, sigma_deg=None, rotrate_max=200, nlive=500, outdir=None):
+    """
+    Perform Bayesian polarization inference using normalized priors
+    in polar coordinates.
+
+    Parameters
+    ----------
+    rotating : bool, optional
+        If True, fit a linearly rotating EVPA model. Otherwise,
+        fit a constant polarization model.
+    psi0_deg : float, optional
+        Central EVPA of the informative prior in degrees.
+        If None, adopt a uniform EVPA prior.
+    sigma_deg : float, optional
+        Width of the informative EVPA prior in degrees.
+    rotrate_max : float, optional
+        Maximum absolute rotation rate in degrees per day.
+    nlive : int, optional
+        Number of live points used by the nested sampler.
+    outdir : str, optional
+        Output directory for the Bayesian analysis.
+
+    Returns
+    -------
+    bilby.core.result.Result
+        Nested-sampling results, including posterior samples
+        and Bayesian evidence.
+
+    Notes
+    -----
+    The underlying event-level likelihood is identical to that
+    used by the original QUEEN-BEE models.
+
+    Informative EVPA priors are incorporated directly into
+    the sampling prior. For rotating models, the prior applies
+    to the EVPA at the reference epoch.
+    """
+    if rotating:
+        model = "rotating"
+        tref = 0.5 * (np.min(ttimes) + np.max(ttimes))
+
+        base_likelihood = PolarLikelihoodRotate(
+            evtqq, evtuu, mu1, ttimes, tref,
+            area_ratios[0], nbg
+        )
+
+        priors = polarization_priors(
+            psi0_deg, sigma_deg, rotrate_max
+        )
+
+    else:
+        model = "constant"
+
+        base_likelihood = PolarLikelihoodBG(
+            evtqq, evtuu, mu1, area_ratios[0], nbg
+        )
+
+        priors = polarization_priors(
+            psi0_deg, sigma_deg
+        )
+
+    likelihood = PolarLikelihoodPolarCoordinates(base_likelihood)
+
+    # Construct a unique output directory
+    if psi0_deg is None:
+        prior_tag = "agnostic"
+    else:
+        prior_tag = f"pa{psi0_deg:g}_sigma{sigma_deg:g}"
+
+    if rotating:
+        prior_tag += f"_rotmax{rotrate_max:g}"
+
+    if outdir is None:
+        model_tag = "rot" if rotating else "const"
+
+        outdir = (
+            f"{source}_scout_{model_tag}_{prior_tag}_"
+            f"v{__version__}"
+        )
+
+    if Path(outdir).exists():
+        raise FileExistsError(
+            f"Output directory already exists: {outdir}"
+        )
+
+    result = bilby.run_sampler(
+        likelihood=likelihood,
+        priors=priors,
+        sampler="dynesty",
+        nlive=nlive,
+        outdir=outdir,
+        label=model,
+        resume=False
+    )
+
+    # Transform posterior samples into Stokes parameters
+    posterior = result.posterior
+
+    posterior["q"], posterior["u"] = stokes_from_polar(
+        posterior["p2"].to_numpy(),
+        posterior["psi_deg"].to_numpy()
+    )
+
+    posterior["pd"] = np.sqrt(posterior["p2"])
+    posterior["pa"] = (posterior["psi_deg"] + 90) % 180 - 90
+
+    posterior.to_csv(
+        Path(outdir) / "posterior_stokes.csv", index=False
+    )
+
+    print(f"Log-evidence: {result.log_evidence:.3f} "
+          f"+/- {result.log_evidence_err:.3f}")
+
+    return result
+
 MODEL_FUNCS = {
     "unpolarized": scout_unpolar,
-    "constant":    scout_const,
-    "rotating":    scout_rot,
+    "constant": scout_const,
+    "rotating": scout_rot,
+    "constant-prior": scout_polar_prior,
+    "rotating-prior": scout_polar_prior,
 }
 
 if __name__ == "__main__":
@@ -459,6 +586,31 @@ if __name__ == "__main__":
         action="version",
         version=f"QUEEN-BEE {__version__} \n"
                 "Contact: swatir@mit.edu"
+    )
+
+    parser.add_argument(
+        "--evpa-center", type=float, default=None,
+        help="Central EVPA of the informative prior in degrees"
+    )
+
+    parser.add_argument(
+        "--evpa-sigma", type=float, default=None,
+        help="Width of the informative EVPA prior in degrees"
+    )
+
+    parser.add_argument(
+        "--rotrate-max", type=float, default=200,
+        help="Maximum absolute EVPA rotation rate in degrees/day"
+    )
+
+    parser.add_argument(
+        "--nlive", type=int, default=500,
+        help="Number of live points for the new prior-based models"
+    )
+
+    parser.add_argument(
+        "--outdir", type=str, default=None,
+        help="Custom output directory for the new prior-based models"
     )
     
     args = parser.parse_args()
@@ -506,7 +658,17 @@ if __name__ == "__main__":
 
     logger.info(f'Running model: "{args.model}" …')
     # call the right function
-    MODEL_FUNCS[args.model]()
+    if args.model in ("constant-prior", "rotating-prior"):
+        MODEL_FUNCS[args.model](
+            rotating=(args.model == "rotating-prior"),
+            psi0_deg=args.evpa_center,
+            sigma_deg=args.evpa_sigma,
+            rotrate_max=args.rotrate_max,
+            nlive=args.nlive,
+            outdir=args.outdir
+        )
+    else:
+        MODEL_FUNCS[args.model]()
     logger.info(f'Finished model: "{args.model}".')
 
 
