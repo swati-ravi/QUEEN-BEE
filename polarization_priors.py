@@ -198,3 +198,49 @@ def pd_energy_slope(p2, p_rate_fraction, energy_half_range, p_rate_max=0.5):
     slope_limit = np.minimum(physical_limit, p_rate_max)
 
     return p_rate_fraction * slope_limit
+
+def pd_time_priors(psi0_deg=None, sigma_deg=None):
+    """
+    Construct normalized polarization priors for linear
+    time-dependent polarization degree.
+
+    Parameters
+    ----------
+    psi0_deg : float, optional
+        Central EVPA of the informative prior in degrees.
+    sigma_deg : float, optional
+        Width of the informative EVPA prior in degrees.
+
+    Returns
+    -------
+    PriorDict
+        Priors for p2, psi_deg, and p_rate_fraction.
+    """
+    return pd_energy_priors(psi0_deg, sigma_deg)
+
+
+def pd_time_slope(p2, p_rate_fraction, time_half_range,
+                  p_rate_max=0.5):
+    """
+    Convert the dimensionless PD slope parameter into a
+    physical polarization degree slope.
+
+    Parameters
+    ----------
+    p2 : float or array_like
+        Squared polarization degree at the reference time.
+    p_rate_fraction : float or array_like
+        Dimensionless slope parameter between -1 and 1.
+    time_half_range : float
+        Half-width of the observation time interval in days.
+    p_rate_max : float, optional
+        Maximum absolute PD slope in polarization fraction per day.
+
+    Returns
+    -------
+    float or array_like
+        Physically allowed PD slope in polarization fraction per day.
+    """
+    return pd_energy_slope(
+        p2, p_rate_fraction, time_half_range, p_rate_max
+    )

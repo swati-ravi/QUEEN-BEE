@@ -725,3 +725,144 @@ class PolarLikelihoodPDEnergyCoordinates(bilby.Likelihood):
         )
 
         return self.base_likelihood.log_likelihood()
+
+class PolarLikelihoodPDTime(bilby.Likelihood):
+    """
+    Bayesian likelihood for linearly time-dependent polarization
+    degree with constant EVPA.
+
+    Parameters
+    ----------
+    ci, si : array_like
+        Event-level cosine and sine Stokes terms.
+    mu : float or array_like
+        Instrument modulation factors.
+    t : array_like
+        Photon arrival times in seconds.
+    tref : float
+        Reference time in seconds.
+    area_ratio : float
+        Ratio of source to background extraction areas.
+    count_bg : int or float
+        Number of background counts.
+    safemode : bool, optional
+        If True, use the numerically safeguarded likelihood.
+
+    Notes
+    -----
+    The parameters q and u describe polarization at the
+    reference time. The PD slope, p_rate_t, is sampled in
+    polarization fraction per day.
+    """
+
+    def __init__(self, ci, si, mu, t, tref, area_ratio, count_bg,
+                 safemode=False):
+
+        super().__init__(parameters={
+            "q": None,
+            "u": None,
+            "p_rate_t": None
+        })
+
+        self.ci = ci
+        self.si = si
+        self.mu = mu
+        self.t = t
+        self.tref = tref
+        self.area_ratio = area_ratio
+        self.count_bg = count_bg
+        self.safemode = safemode
+
+    def log_likelihood(self):
+        """
+        Return the event-level log-likelihood.
+        """
+        from polar_likelihood_pd_time import (
+            polar_likelihood_pd_time,
+            polar_likelihood_pd_time_safe
+        )
+
+        params = [
+            self.parameters["q"],
+            self.parameters["u"],
+            self.parameters["p_rate_t"] / 86400
+        ]
+
+        likelihood_func = (
+            polar_likelihood_pd_time_safe
+            if self.safemode
+            else polar_likelihood_pd_time
+        )
+
+        statistic = likelihood_func(
+            params, self.ci, self.si, self.mu,
+            self.t, self.tref,
+            self.area_ratio, self.count_bg
+        )
+
+        return -0.5 * statistic
+
+
+class PolarLikelihoodPDTimeCoordinates(bilby.Likelihood):
+    """
+    Perform time-dependent PD inference in polar coordinates
+    using a physically bounded polarization degree slope.
+
+    Parameters
+    ----------
+    base_likelihood : PolarLikelihoodPDTime
+        Underlying event-level likelihood.
+    time_half_range : float
+        Half-width of the observation time interval in days.
+    p_rate_max : float, optional
+        Maximum absolute PD slope in polarization fraction per day.
+
+    Notes
+    -----
+    Samples are drawn in p2, psi_deg, and p_rate_fraction.
+    These are transformed into the reference Stokes parameters
+    and physical PD slope before evaluating the likelihood.
+    """
+
+    def __init__(self, base_likelihood, time_half_range,
+                 p_rate_max=0.5):
+
+        super().__init__(parameters={
+            "p2": None,
+            "psi_deg": None,
+            "p_rate_fraction": None
+        })
+
+        self.base_likelihood = base_likelihood
+        self.time_half_range = time_half_range
+        self.p_rate_max = p_rate_max
+
+    def log_likelihood(self):
+        """
+        Transform parameters and return the event-level log-likelihood.
+        """
+        from polarization_priors import (
+            stokes_from_polar,
+            pd_time_slope
+        )
+
+        p2 = self.parameters["p2"]
+        psi_deg = self.parameters["psi_deg"]
+        p_rate_fraction = self.parameters["p_rate_fraction"]
+
+        q, u = stokes_from_polar(p2, psi_deg)
+
+        p_rate_t = pd_time_slope(
+            p2,
+            p_rate_fraction,
+            self.time_half_range,
+            self.p_rate_max
+        )
+
+        self.base_likelihood.parameters.update(
+            q=q,
+            u=u,
+            p_rate_t=p_rate_t
+        )
+
+        return self.base_likelihood.log_likelihood()

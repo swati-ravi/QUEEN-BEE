@@ -17,8 +17,11 @@ import dynesty
 import corner
 import matplotlib.pyplot as plt
 from utils_2 import PolarLikelihoodBG, PolarLikelihoodRotate, PolarLikelihood_PolarBG, PolarLikelihoodRotate_PolarBG, PolarLikelihoodPolarCoordinates, PolarLikelihoodEnergyRotate, PolarLikelihoodPDEnergy, PolarLikelihoodPDEnergyCoordinates
+from utils_2 import PolarLikelihoodPDTime, PolarLikelihoodPDTimeCoordinates
 import argparse
 from polarization_priors import polarization_priors, stokes_from_polar, pd_energy_priors, pd_energy_slope
+from polarization_priors import pd_time_priors, pd_time_slope
+from phase_selection import phase_edges, run_phase_bins
 from pathlib import Path
 import json
 
@@ -96,9 +99,9 @@ def convert_to_radial(parameters):
     return p
 
 
-def setup(tmin=None,tmax=None):
+def setup(tmin=None, tmax=None, return_phase=False):
     '''
-    Load and preprocess IXPE event data with optional time filtering
+    Load and preprocess IXPE event data with optional time and phase information.
 
     Parameters
     ----------
@@ -108,6 +111,9 @@ def setup(tmin=None,tmax=None):
     tmax : float, optional
         Maximum time (relative to TSTART) for event selection. 
         Applied only when both tmin and tmax are specified.
+
+    return_phase : bool, optional
+        Include the aligned PHASE column in the returned tuple.
 
     Returns
     -------
@@ -145,6 +151,8 @@ def setup(tmin=None,tmax=None):
             Event times in seconds relative to TSTART.
         - energy : ndarray
             Event energies in keV, aligned with the filtered event arrays.
+        - phases : ndarray, optional
+            Event phases, returned only when return_phase=True.
 
     Notes
     -----
@@ -203,6 +211,11 @@ def setup(tmin=None,tmax=None):
         times = times[time_mask]
     else:
         time_mask = np.ones_like(times, dtype=bool)  # Select all times if no filtering
+
+    if return_phase:
+        if "PHASE" not in events.dtype.names:
+            raise ValueError("Phase-resolved analysis requires a PHASE column.")
+        phases = np.asarray(events["PHASE"][conditions][time_mask], dtype=float)
 
     nevt = len(times)
     x = events['X'][conditions][time_mask]
@@ -271,7 +284,10 @@ def setup(tmin=None,tmax=None):
     r_max = np.array([reg]) #arcsec; default source region size
     area_source = np.pi * r_max**2
 
-    return r_max, r, evtq, evtu, evtq_bg, evtu_bg, wt1, mu2, mu_bg, mu1, mu0, nbg, nbg_wt, area_source/area_bg, times, energy
+    data = (r_max, r, evtq, evtu, evtq_bg, evtu_bg, wt1, mu2, mu_bg,
+            mu1, mu0, nbg, nbg_wt, area_source/area_bg, times, energy)
+
+    return data + (phases,) if return_phase else data
 
 def summarize_result(result, outdir, slope_params=(), tref=None,
                      eref=None, plot=False):
@@ -642,8 +658,7 @@ def scout_polar_prior(rotating=False, psi0_deg=None, sigma_deg=None,
     )
 
 
-def scout_energy_rot(rotrate_max=200, safemode=False, nlive=500,
-                     outdir=None, plot=False):
+def scout_energy_rot(rotrate_max=200, safemode=False, nlive=500, outdir=None, plot=False):
     """
     Perform Bayesian inference for linearly energy-dependent EVPA
     with constant polarization degree.
@@ -715,9 +730,7 @@ def scout_energy_rot(rotrate_max=200, safemode=False, nlive=500,
     )
 
 
-def scout_pd_energy(p_rate_max=0.5, safemode=False, psi0_deg=None,
-                    sigma_deg=None, nlive=500, outdir=None,
-                    plot=False):
+def scout_energy_evol(p_rate_max=0.5, safemode=False, psi0_deg=None, sigma_deg=None, nlive=500, outdir=None, plot=False):
     """
     Perform Bayesian inference for linearly energy-dependent
     polarization degree with constant EVPA.
@@ -771,7 +784,7 @@ def scout_pd_energy(p_rate_max=0.5, safemode=False, psi0_deg=None,
 
     if outdir is None:
         outdir = (
-            f"{source}_scout_pd_energy{safe_tag}_{prior_tag}_"
+            f"{source}_scout_energy_evol{safe_tag}_{prior_tag}_"
             f"pmax{p_rate_max:g}_v{__version__}"
         )
 
@@ -803,6 +816,107 @@ def scout_pd_energy(p_rate_max=0.5, safemode=False, psi0_deg=None,
         result, outdir, slope_params=("p_rate_e",), eref=eref, plot=plot
     )
 
+# Backward-compatible function name
+scout_pd_energy = scout_energy_evol
+
+
+def scout_evol(p_rate_max=0.5, safemode=False, psi0_deg=None,
+               sigma_deg=None, nlive=500, outdir=None, plot=False):
+    """
+    Perform Bayesian inference for linearly time-dependent
+    polarization degree with constant EVPA.
+
+    Parameters
+    ----------
+    p_rate_max : float, optional
+        Maximum absolute PD slope in polarization fraction per day.
+    safemode : bool, optional
+        Use the numerically safeguarded likelihood.
+    psi0_deg : float, optional
+        Central EVPA of the informative prior in degrees.
+    sigma_deg : float, optional
+        Width of the informative EVPA prior in degrees.
+    nlive : int, optional
+        Number of live points used by the nested sampler.
+    outdir : str, optional
+        Output directory for the Bayesian analysis.
+    plot : bool, optional
+        Generate and display a corner plot.
+
+    Returns
+    -------
+    bilby.core.result.Result
+        Nested-sampling results, including posterior samples
+        and Bayesian evidence.
+    """
+    if not np.isfinite(p_rate_max) or p_rate_max <= 0:
+        raise ValueError("PD slope limit must be positive.")
+
+    if len(time_src) < 2:
+        raise ValueError("Time-dependent PD requires a nonzero time interval.")
+
+    tmin = np.min(time_src)
+    tmax = np.max(time_src)
+
+    tref = 0.5 * (tmin + tmax)
+    time_half_range = (tmax - tmin) / (2 * 86400)
+
+    if not np.isfinite(time_half_range) or time_half_range <= 0:
+        raise ValueError("Observation time interval must be finite and positive.")
+
+    priors = pd_time_priors(psi0_deg, sigma_deg)
+
+    base_likelihood = PolarLikelihoodPDTime(
+        q_src, u_src, mu_src, time_src, tref,
+        area_ratios[0], nbg, safemode=safemode
+    )
+
+    likelihood = PolarLikelihoodPDTimeCoordinates(
+        base_likelihood, time_half_range, p_rate_max
+    )
+
+    safe_tag = "_safe" if safemode else ""
+
+    if psi0_deg is None:
+        prior_tag = "agnostic"
+    else:
+        prior_tag = f"pa{psi0_deg:g}_sigma{sigma_deg:g}"
+
+    if outdir is None:
+        outdir = (
+            f"{source}_scout_evol{safe_tag}_{prior_tag}_"
+            f"pmax{p_rate_max:g}_v{__version__}"
+        )
+
+    if Path(outdir).exists():
+        raise FileExistsError(
+            f"Output directory already exists: {outdir}"
+        )
+
+    result = bilby.run_sampler(
+        likelihood=likelihood,
+        priors=priors,
+        sampler="dynesty",
+        nlive=nlive,
+        outdir=outdir,
+        label="pd_time",
+        resume=False
+    )
+
+    posterior = result.posterior
+
+    posterior["p_rate_t"] = pd_time_slope(
+        posterior["p2"].to_numpy(),
+        posterior["p_rate_fraction"].to_numpy(),
+        time_half_range,
+        p_rate_max
+    )
+
+    return summarize_result(
+        result, outdir, slope_params=("p_rate_t",), tref=tref, plot=plot
+    )
+
+
 MODEL_FUNCS = {
     "unpolarized": scout_unpolar,
     "constant": scout_const,
@@ -810,8 +924,113 @@ MODEL_FUNCS = {
     "constant-prior": scout_polar_prior,
     "rotating-prior": scout_polar_prior,
     "energy-rotating": scout_energy_rot,
-    "pd-energy": scout_pd_energy,
+    "pd-energy": scout_energy_evol,
+    "pd-time": scout_evol,
 }
+
+
+def run_selected_model(data, args, outdir, nlive, rotrate_max,
+                       energy_rotrate_max, p_rate_max, pd_time_rate_max,
+                       diagnostics=True):
+    """
+    Prepare aligned source event arrays and run the selected model.
+
+    The same model-dispatch logic is used for both phase-averaged
+    and phase-resolved analyses.
+    """
+    global q_src, u_src, mu_src, time_src, energy_src, nbg, area_ratios
+
+    (
+        r_max, r, evtq, evtu, evtq_bg, evtu_bg, weight, mu2,
+        mu_bg, mu, mu0, nbg, nbg_wt, area_ratios, times, energy
+    ) = data
+
+    logger.debug(f"area_ratios={area_ratios}, nbg={nbg}")
+
+    if diagnostics:
+        nsrc, qu_simple, qu_simple_err, qu, qu_err, poln, poln_err, evpa, evpa_err, qu_wt, qu_wt_err, poln_wt, poln_wt_err = polarization_bg_radii(
+            r_max, r, evtq, evtu, weight, mu, mu0,
+            nbg, nbg_wt, area_ratios
+        )
+        logger.debug(f"qu_simple={qu_simple}, qu_simple_err={qu_simple_err}")
+        logger.debug(f"qu={qu}, qu_err={qu_err}")
+        logger.debug(f"qu_wt={qu_wt}, qu_wt_err={qu_wt_err}")
+        logger.debug(f"poln={poln}, poln_err={poln_err}")
+        logger.debug(f"evpa={evpa}, evpa_err={evpa_err}")
+
+    src = np.where(r <= r_max[0])
+
+    q_src = evtq[src]
+    u_src = evtu[src]
+    mu_src = mu2[src]
+    time_src = times[src]
+    energy_src = energy[src]
+
+    logger.info(f'Running model: "{args.model}" …')
+    # Call the selected model with the appropriate options.
+    if args.model == "unpolarized":
+        result = MODEL_FUNCS[args.model](outdir=outdir)
+
+    elif args.model == "constant":
+        result = MODEL_FUNCS[args.model](
+            nlive=nlive, outdir=outdir, plot=args.plot,
+            safemode=args.safemode
+        )
+
+    elif args.model == "rotating":
+        result = MODEL_FUNCS[args.model](
+            rotrate_max=rotrate_max, nlive=nlive,
+            outdir=outdir, plot=args.plot,
+            safemode=args.safemode
+        )
+
+    elif args.model in ("constant-prior", "rotating-prior"):
+        result = MODEL_FUNCS[args.model](
+            rotating=(args.model == "rotating-prior"),
+            psi0_deg=args.evpa_center,
+            sigma_deg=args.evpa_sigma,
+            rotrate_max=rotrate_max,
+            nlive=nlive,
+            outdir=outdir,
+            plot=args.plot,
+            safemode=args.safemode
+        )
+
+    elif args.model == "energy-rotating":
+        result = MODEL_FUNCS[args.model](
+            rotrate_max=energy_rotrate_max,
+            safemode=args.safemode,
+            nlive=nlive,
+            outdir=outdir,
+            plot=args.plot
+        )
+
+    elif args.model == "pd-energy":
+        result = MODEL_FUNCS[args.model](
+            p_rate_max=p_rate_max,
+            safemode=args.safemode,
+            psi0_deg=args.evpa_center,
+            sigma_deg=args.evpa_sigma,
+            nlive=nlive,
+            outdir=outdir,
+            plot=args.plot
+        )
+
+    elif args.model == "pd-time":
+        result = MODEL_FUNCS[args.model](
+            p_rate_max=pd_time_rate_max,
+            safemode=args.safemode,
+            psi0_deg=args.evpa_center,
+            sigma_deg=args.evpa_sigma,
+            nlive=nlive,
+            outdir=outdir,
+            plot=args.plot
+        )
+
+    logger.info(f'Finished model: "{args.model}".')
+
+    return result
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
@@ -857,7 +1076,7 @@ if __name__ == "__main__":
 
     parser.add_argument(
         "--outdir", type=str, default=None,
-        help="Custom output directory for the selected model"
+        help="Model output directory or phase-analysis parent directory"
     )
 
     parser.add_argument(
@@ -876,11 +1095,35 @@ if __name__ == "__main__":
     )
     
     parser.add_argument(
+        "--pd-time-rate-max", type=float, default=None,
+        help="Maximum absolute PD slope in polarization fraction/day (default: 0.5)"
+    )
+
+    parser.add_argument(
         "--plot", action="store_true",
         help="Generate and display a posterior corner plot"
     )
 
+    phase_options = parser.add_mutually_exclusive_group()
+
+    phase_options.add_argument(
+        "--phase-bins", type=int, default=None,
+        help="Number of equally spaced phase bins"
+    )
+
+    phase_options.add_argument(
+        "--phase-edges", type=float, nargs="+", default=None,
+        help="Custom phase-bin boundaries from 0 to 1"
+    )
+
     args = parser.parse_args()
+
+    edges = None
+    if args.phase_bins is not None or args.phase_edges is not None:
+        try:
+            edges = phase_edges(nbins=args.phase_bins, edges=args.phase_edges)
+        except ValueError as error:
+            parser.error(str(error))
 
     if args.safemode and args.model == "unpolarized":
         parser.error("--safemode is not used by the analytical unpolarized model")
@@ -889,7 +1132,7 @@ if __name__ == "__main__":
         parser.error("--evpa-center and --evpa-sigma must be specified together")
 
     if args.evpa_center is not None:
-        if args.model not in ("constant-prior", "rotating-prior", "pd-energy"):
+        if args.model not in ("constant-prior", "rotating-prior", "pd-energy", "pd-time"):
             parser.error("EVPA prior options are not supported by this model")
         if not np.isfinite(args.evpa_center):
             parser.error("--evpa-center must be finite")
@@ -899,7 +1142,8 @@ if __name__ == "__main__":
     rate_options = (
         (args.rotrate_max, "--rotrate-max", ("rotating", "rotating-prior")),
         (args.energy_rotrate_max, "--energy-rotrate-max", ("energy-rotating",)),
-        (args.pd_rate_max, "--pd-rate-max", ("pd-energy",))
+        (args.pd_rate_max, "--pd-rate-max", ("pd-energy",)),
+        (args.pd_time_rate_max, "--pd-time-rate-max", ("pd-time",))
     )
 
     for value, option, supported_models in rate_options:
@@ -924,6 +1168,9 @@ if __name__ == "__main__":
         200 if args.energy_rotrate_max is None else args.energy_rotrate_max
     )
     p_rate_max = 0.5 if args.pd_rate_max is None else args.pd_rate_max
+    pd_time_rate_max = (
+        0.5 if args.pd_time_rate_max is None else args.pd_time_rate_max
+    )
 
     logger.setLevel(logging.DEBUG if args.verbose else logging.INFO)
 
@@ -931,75 +1178,66 @@ if __name__ == "__main__":
     # print banner at startup
     print(WELCOME_BANNER)
 
-    ##### Getting the outputs from polarization_bg_radii.py
-    r_max, r, evtq, evtu, evtq_bg, evtu_bg, weight, mu2, mu_bg, mu, mu0, nbg, nbg_wt, area_ratios, times, energy = setup()
-    logger.debug(f"area_ratios={area_ratios}, nbg={nbg}")
 
-    nsrc, qu_simple, qu_simple_err, qu, qu_err, poln, poln_err, evpa, evpa_err, qu_wt, qu_wt_err, poln_wt, poln_wt_err = polarization_bg_radii(
-        r_max, r, evtq, evtu, weight, mu, mu0, nbg, nbg_wt, area_ratios
-    )
-    logger.debug(f"qu_simple={qu_simple}, qu_simple_err={qu_simple_err}")
-    logger.debug(f"qu={qu}, qu_err={qu_err}")
-    logger.debug(f"qu_wt={qu_wt}, qu_wt_err={qu_wt_err}")
-    logger.debug(f"poln={poln}, poln_err={poln_err}")
-    logger.debug(f"evpa={evpa}, evpa_err={evpa_err}")
-
-    # Select aligned source-region event arrays
-    src = np.where(r <= r_max[0])  # r_max is a single element
-    q_src = evtq[src]
-    u_src = evtu[src]
-    mu_src = mu2[src]
-    time_src = times[src]
-    energy_src = energy[src]
-
-    logger.info(f'Running model: "{args.model}" …')
-    # Call the selected model with the appropriate options.
-    if args.model == "unpolarized":
-        MODEL_FUNCS[args.model](outdir=args.outdir)
-
-    elif args.model == "constant":
-        MODEL_FUNCS[args.model](
-            nlive=nlive, outdir=args.outdir, plot=args.plot,
-            safemode=args.safemode
+    if edges is None:
+        run_selected_model(
+            setup(), args, args.outdir, nlive, rotrate_max,
+            energy_rotrate_max, p_rate_max, pd_time_rate_max
         )
 
-    elif args.model == "rotating":
-        MODEL_FUNCS[args.model](
-            rotrate_max=rotrate_max, nlive=nlive,
-            outdir=args.outdir, plot=args.plot,
-            safemode=args.safemode
+    else:
+        full_data = setup(return_phase=True)
+        data, phases = full_data[:-1], full_data[-1]
+
+        model_tags = {
+            "unpolarized": "unpolar",
+            "constant": "const",
+            "rotating": "rot",
+            "constant-prior": "const",
+            "rotating-prior": "rot",
+            "energy-rotating": "energy_rot",
+            "pd-energy": "energy_evol",
+            "pd-time": "evol"
+        }
+
+        tag = model_tags[args.model]
+
+        if args.safemode:
+            tag += "_safe"
+
+        if args.model in ("constant-prior", "rotating-prior", "pd-energy", "pd-time"):
+            if args.evpa_center is None:
+                tag += "_agnostic"
+            else:
+                tag += f"_pa{args.evpa_center:g}_sigma{args.evpa_sigma:g}"
+
+        if args.model in ("rotating", "rotating-prior"):
+            tag += f"_rotmax{rotrate_max:g}"
+        elif args.model == "energy-rotating":
+            tag += f"_rotmax{energy_rotrate_max:g}"
+        elif args.model == "pd-energy":
+            tag += f"_pmax{p_rate_max:g}"
+        elif args.model == "pd-time":
+            tag += f"_pmax{pd_time_rate_max:g}"
+
+        phase_outdir = args.outdir
+
+        if phase_outdir is None:
+            phase_outdir = (
+                f"{source}_scout_{tag}_phase{len(edges)-1}_v{__version__}"
+            )
+
+        def phase_runner(selected, outdir):
+            return run_selected_model(
+                selected, args, outdir, nlive, rotrate_max,
+                energy_rotrate_max, p_rate_max, pd_time_rate_max,
+                diagnostics=False
+            )
+
+        run_phase_bins(
+            data, phases, edges, phase_runner, phase_outdir,
+            r_innerbg, r_outerbg
         )
 
-    elif args.model in ("constant-prior", "rotating-prior"):
-        MODEL_FUNCS[args.model](
-            rotating=(args.model == "rotating-prior"),
-            psi0_deg=args.evpa_center,
-            sigma_deg=args.evpa_sigma,
-            rotrate_max=rotrate_max,
-            nlive=nlive,
-            outdir=args.outdir,
-            plot=args.plot,
-            safemode=args.safemode
-        )
+        print(f"Phase-resolved summary: {Path(phase_outdir) / 'phase_summary.csv'}")
 
-    elif args.model == "energy-rotating":
-        MODEL_FUNCS[args.model](
-            rotrate_max=energy_rotrate_max,
-            safemode=args.safemode,
-            nlive=nlive,
-            outdir=args.outdir,
-            plot=args.plot
-        )
-
-    elif args.model == "pd-energy":
-        MODEL_FUNCS[args.model](
-            p_rate_max=p_rate_max,
-            safemode=args.safemode,
-            psi0_deg=args.evpa_center,
-            sigma_deg=args.evpa_sigma,
-            nlive=nlive,
-            outdir=args.outdir,
-            plot=args.plot
-        )
-
-    logger.info(f'Finished model: "{args.model}".')
