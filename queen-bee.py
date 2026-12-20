@@ -49,23 +49,37 @@ import logging
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 logger = logging.getLogger("queen-bee")
 
-modfact = 'ixpe_d1_obssim20240101_mfact_v013.fits'
-eventdir = "/Users/swatiravi/Downloads/13p1_test/ixpe03003401_det{0}_evt2_v01_rej_3.fits"
+# Default data configuration
+modfact = None
+modfact_directory = '/Users/swatiravi/anaconda3/lib/python3.11/site-packages/ixpeobssim/caldb/ixpe/gpd/cpf/modfact/'
+eventdir = None
+source = None
+
 emin = 2.0
 emax = 8.0
-x_center = 288.37227
-y_center = 301.97537
-reg = 60
-r_innerbg = 150
-r_outerbg = 300
-source = "13p1_test"
-modfact_directory = '/Users/swatiravi/anaconda3/lib/python3.11/site-packages/ixpeobssim/caldb/ixpe/gpd/cpf/modfact/'
+x_center = 300.0
+y_center = 300.0
+reg = 60.0
+r_innerbg = 150.0
+r_outerbg = 300.0
 
 
+def resolve_modfact_path(filename, directory=None):
+    """
+    Resolve the modulation-factor calibration file path.
+    """
+    # Expand an eight-digit calibration date into the default filename
+    filename = str(filename)
 
+    if len(filename) == 8 and filename.isdigit():
+        filename = f"ixpe_d1_obssim{filename}_mfact_v013.fits"
 
+    calibration = Path(filename).expanduser()
 
+    if directory is not None and not calibration.is_absolute():
+        calibration = Path(directory).expanduser() / calibration
 
+    return calibration
 
 
 mpmath.mp.dps = 50 # decimal digits of precision
@@ -167,12 +181,15 @@ def setup(tmin=None, tmax=None, return_phase=False):
     - Returns variables suitable for downstream polarization and 
       likelihood calculations.
     '''
-    ixpe_modfact = modfact_directory
-    modf_w = fits.open(ixpe_modfact + modfact)['SPECRESP'].data
+    if modfact is None or eventdir is None:
+        raise ValueError("Modulation-factor file and event template are required.")
+
+    calibration = resolve_modfact_path(modfact, modfact_directory)
+    modf_w = fits.open(calibration)['SPECRESP'].data
     energy_w = 0.5 * (modf_w['ENERG_LO'] + modf_w['ENERG_HI'])
     mu_w = modf_w['SPECRESP']
 
-    modf_uw = fits.open(ixpe_modfact + modfact)['SPECRESP'].data
+    modf_uw = fits.open(calibration)['SPECRESP'].data
     energy_uw = 0.5 * (modf_uw['ENERG_LO'] + modf_uw['ENERG_HI'])
     mu_uw = modf_uw['SPECRESP']
 
@@ -1054,6 +1071,58 @@ if __name__ == "__main__":
                 "Contact: swatir@mit.edu"
     )
 
+    data_options = parser.add_argument_group("Data configuration")
+
+    data_options.add_argument(
+        "--modfact", required=True,
+        help="Calibration date (YYYYMMDD), FITS filename, or path"
+    )
+
+    data_options.add_argument(
+        "--eventdir", required=True,
+        help="Event-file path template, with {0} replaced by the DU number"
+    )
+
+    data_options.add_argument(
+        "--source", required=True,
+        help="Source or analysis label"
+    )
+
+    data_options.add_argument(
+        "--emin", type=float, default=2.0,
+        help="Minimum event energy in keV (default: 2.0)"
+    )
+
+    data_options.add_argument(
+        "--emax", type=float, default=8.0,
+        help="Maximum event energy in keV (default: 8.0)"
+    )
+
+    data_options.add_argument(
+        "--x-center", type=float, default=300.0,
+        help="Source centroid X in physical pixels (default: 300)"
+    )
+
+    data_options.add_argument(
+        "--y-center", type=float, default=300.0,
+        help="Source centroid Y in physical pixels (default: 300)"
+    )
+
+    data_options.add_argument(
+        "--reg", type=float, default=60.0,
+        help="Source extraction radius in arcsec (default: 60)"
+    )
+
+    data_options.add_argument(
+        "--r-innerbg", type=float, default=150.0,
+        help="Inner background radius in arcsec (default: 150)"
+    )
+
+    data_options.add_argument(
+        "--r-outerbg", type=float, default=300.0,
+        help="Outer background radius in arcsec (default: 300)"
+    )
+
     parser.add_argument(
         "--evpa-center", type=float, default=None,
         help="Central EVPA of the informative prior in degrees"
@@ -1117,6 +1186,47 @@ if __name__ == "__main__":
     )
 
     args = parser.parse_args()
+
+    modfact = args.modfact
+    eventdir = str(Path(args.eventdir).expanduser())
+    source = args.source.strip()
+
+    emin, emax = args.emin, args.emax
+    x_center, y_center = args.x_center, args.y_center
+    reg = args.reg
+    r_innerbg, r_outerbg = args.r_innerbg, args.r_outerbg
+
+    if not source:
+        parser.error("--source must not be empty")
+
+    if not np.all(np.isfinite([
+        emin, emax, x_center, y_center, reg, r_innerbg, r_outerbg
+    ])):
+        parser.error("Data configuration values must be finite")
+
+    if not (0 <= emin < emax):
+        parser.error("Energy limits must satisfy 0 <= emin < emax")
+
+    if not (0 < reg <= r_innerbg < r_outerbg):
+        parser.error("Extraction radii must satisfy 0 < reg <= r-innerbg < r-outerbg")
+
+    calibration = resolve_modfact_path(modfact, modfact_directory)
+
+    if not calibration.is_file():
+        parser.error(f"Modulation-factor file not found: {calibration}")
+
+    try:
+        event_paths = [Path(eventdir.format(i)) for i in range(1, 4)]
+    except (IndexError, KeyError, ValueError) as error:
+        parser.error(f"Invalid event-file template: {error}")
+
+    if len(set(event_paths)) != 3:
+        parser.error("--eventdir must generate three distinct DU file paths")
+
+    for event_path in event_paths:
+        if not event_path.is_file():
+            parser.error(f"Event file not found: {event_path}")
+
 
     edges = None
     if args.phase_bins is not None or args.phase_edges is not None:
