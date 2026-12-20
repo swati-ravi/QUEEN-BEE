@@ -1,52 +1,77 @@
 # QUEEN-BEE  
 **Q-U Event-by-Event Nested sampling for Bayesian EVPA Evolution** 
 
-Version: `3.3`  
-Authors: Swati Ravi, Mason Ng, Herman Marshall  
+Version: `4.0` (development branch)  
+Authors: Swati Ravi, Mason Ng, Herman Marshall, James Steiner  
 
 ---
 
 ## Overview  
-QUEEN-BEE is a Bayesian framework for analyzing X-ray polarization data, with a particular focus on Imaging X-ray Polarimetry Explorer (IXPE) observations. It implements **nested sampling** (via [`bilby`](https://git.ligo.org/lscsoft/bilby)) to infer polarization properties directly from event data in **Stokes (q,u)** space, accounting for rotation of the polarization angle (EVPA).  
+QUEEN-BEE is a Bayesian framework for analyzing X-ray polarization data, with a particular focus on Imaging X-ray Polarimetry Explorer (IXPE) observations. It implements **nested sampling** (via [`bilby`](https://git.ligo.org/lscsoft/bilby)) to infer polarization properties directly from event data in **Stokes (q,u)** space, accounting for variations in polarization degree (PD) and electric vector position angle (EVPA).
 
-The package provides three baseline models for polarization:  
+QUEEN-BEE is intended for scientific use only and comes with **ABSOLUTELY NO WARRANTY**.
 
-- **Unpolarized** (`scout_unpolar`) – null hypothesis, q = u = 0  
-- **Constant** (`scout_const`) – constant polarization degree and angle  
-- **Rotating** (`scout_rot`) – constant polarization degree with a linearly rotating EVPA over time  
+### IMPORTANT UPDATES IN VERSIONS 3.3 AND LATER
 
-QUEEN-BEE is intended for scientific use only and comes with **ABSOLUTELY NO WARRANTY**.  
+Version 3.3 corrects a factor-of-two error in the log-likelihood supplied to the Bayesian sampler. Previous versions returned the negative of the polarization statistic (S = −2 ln L), rather than converting it to the log-likelihood (ln L = −S/2). This correction alone leaves maximum-likelihood estimates unchanged but affects posterior distributions, credible intervals, Bayesian evidences, and Bayes factors.
 
-### Important update in Version 3.3
+Version 4.0 additionally introduces:
 
-Version 3.3 corrects a factor-of-two error in the log-likelihood supplied to the Bayesian sampler. Previous versions returned the negative of Herman's polarization statistic (S = −2 ln L), rather than converting it to the log-likelihood (ln L). This correction leaves maximum-likelihood estimates unchanged but affects posterior distributions, credible intervals, Bayesian evidences, and Bayes factors. Users are advised to rerun analyses performed with affected versions using fresh sampler output directories.
+- Corrected source-count optimization using the derivative of the event-level log-likelihood, including the nonnegative source-count boundary.
+- An analytical unpolarized reference model and normalized polarization priors, including optional radio-informed EVPA priors.
+- Time- and energy-dependent EVPA and PD models, with numerically safeguarded likelihoods.
+- General phase-resolved analysis using user-defined phase bins.
+- Command-line data configuration, standardized posterior summaries, and versioned output directories.
+
+The source-count normalization is profiled, not marginalized; the evidence is evaluated using this profile likelihood and the specified polarization priors. Users should rerun analyses performed with affected versions using fresh output directories. Previously calculated evidences cannot generally be corrected by dividing them by two.
+
+**Version 4.0 is currently a development version ONLY.** 
 
 ---
 
-## Features
-- Modular likelihood functions:
-  - Constant polarization (`scout_const`)
-  - Rotating polarization (`scout_rot`)
-  - Unpolarized reference model (`scout_unpolar`)
+## Features and Function Specifications
+
+| Model (CLI) | Python runner | Description |
+| --- | --- | --- |
+| `unpolarized` | `scout_unpolar` | Null hypothesis, q = u = 0; analytical log-evidence |
+| `constant` | `scout_const` | Constant PD and EVPA |
+| `rotating` | `scout_rot` | Constant PD, linear EVPA evolution in time |
+| `constant-prior` | `scout_polar_prior` | Constant polarization with optional informative EVPA prior |
+| `rotating-prior` | `scout_polar_prior` | Linear EVPA evolution in time with optional informative EVPA prior |
+| `energy-rotating` | `scout_energy_rot` | Constant PD, linear EVPA evolution in energy |
+| `pd-energy` | `scout_energy_evol` | Linear PD evolution in energy, constant EVPA |
+| `pd-time` | `scout_evol` | Linear PD evolution in time, constant EVPA |
+
+Polarized models return posterior samples, median values, 90% credible intervals, and log-evidence with sampling uncertainty. The original runner names are retained; `scout_pd_energy` is an alias for `scout_energy_evol`.
 
 ---
 
 ## Installation  
 
-Clone the repository and install dependencies:  
+To test the version 4.0 development branch, clone the repository and install dependencies:
 
 ```bash
-git clone https://github.com/swati-ravi/QUEEN-BEE
+git clone -b radio-informed-priors https://github.com/swati-ravi/QUEEN-BEE
 cd QUEEN-BEE
 pip install -r requirements.txt
 ```
 
+For an existing clone:
+
+```bash
+git fetch origin
+git checkout radio-informed-priors
+git pull --ff-only
+```
+
 ## Requirements
+
 Dependencies are listed in `requirements.txt`. Core packages include:
-- Python 3.10+
+- Python 3.10+ 
 - `numpy`
 - `scipy`
 - `astropy`
+- `pandas`
 - `matplotlib`
 - `bilby`
 - `dynesty`
@@ -55,81 +80,149 @@ Dependencies are listed in `requirements.txt`. Core packages include:
 
 ---
 
-## Usage  
+## Data Input  
 
-QUEEN-BEE can be run as a **command-line tool** or **imported as a Python module**.  
+QUEEN-BEE requires:
+- **IXPE level-2 event files** for DU1, DU2, and DU3.
+- **Modulation factor file** (FITS format).
+- Source and background region definitions (arcsec).
+- Source centroid (physical pixel coordinates).
+- Optionally, background-rejected event files for faint sources.
+
+Set the modulation-factor directory near the beginning of `queen-bee.py` to the appropriate path on your machine, for example:
+
+```python
+modfact_directory = "/path/to/ixpeobssim/caldb/ixpe/gpd/cpf/modfact/"
+```
+
+All other data configuration is provided through the command line:
+
+| Argument | Description | Default |
+| --- | --- | --- |
+| `--modfact` | Calibration date (YYYYMMDD), FITS filename, or absolute path | Required |
+| `--eventdir` | Event-file path template, with `{0}` replaced by the DU number (1–3) | Required |
+| `--source` | Source or analysis label used in output directory names | Required |
+| `--emin` | Minimum energy (keV) | 2.0 |
+| `--emax` | Maximum energy (keV) | 8.0 |
+| `--x-center` | Source centroid X (physical pixels) | 300 |
+| `--y-center` | Source centroid Y (physical pixels) | 300 |
+| `--reg` | Source extraction radius (arcsec) | 60 |
+| `--r-innerbg` | Inner background radius (arcsec) | 150 |
+| `--r-outerbg` | Outer background radius (arcsec) | 300 |
+
+For example, `--modfact 20240101` resolves to `ixpe_d1_obssim20240101_mfact_v013.fits` in the configured directory. Specify the appropriate calibration date for the observation; it is not inferred from the event files. A full filename or absolute path can be supplied instead. The current loader uses the specified modulation-factor file for all three DUs.
+
+---
+
+## Usage  
 
 ### Command-line usage  
 
 ```bash
-python queen-bee.py [model] [options]
+python3 queen-bee.py MODEL [data arguments] [model options]
 ```
 
-**Arguments:**  
-- `model`: One of `unpolarized`, `constant`, `rotating`  
-- `-v, --verbose`: Increase output verbosity (enables debug logging)  
-- `--version`: Print version and contact information  
+For example:
 
-**Examples:**  
 ```bash
-python queen-bee.py unpolarized
-python queen-bee.py constant -v
-python queen-bee.py rotating
+python3 queen-bee.py constant \
+    --modfact 20240101 \
+    --eventdir "/path/to/event_l2/ixpe03003401_det{0}_evt2_v01_rej_3.fits" \
+    --source gx_13p1 \
+    --x-center 288.37227 --y-center 301.97537
 ```
 
----
+Use extraction regions and calibration appropriate for your observation. To run multiple models on the same dataset, the data arguments can be defined once in a Bash or Zsh terminal:
 
-### Python API usage  
+```bash
+DATA_ARGS=(
+    --modfact 20240101
+    --eventdir "/path/to/event_l2/ixpe03003401_det{0}_evt2_v01_rej_3.fits"
+    --source 13p1_test
+    --x-center 288.37227 --y-center 301.97537
+)
 
-```python
-from queen-bee import scout_const, scout_rot, scout_unpolar
-
-# Run constant polarization inference
-scout_const()
-
-# Run EVPA rotation inference
-scout_rot()
+python3 queen-bee.py unpolarized "${DATA_ARGS[@]}"
+python3 queen-bee.py constant "${DATA_ARGS[@]}"
+python3 queen-bee.py rotating "${DATA_ARGS[@]}"
+python3 queen-bee.py energy-rotating "${DATA_ARGS[@]}"
+python3 queen-bee.py pd-energy "${DATA_ARGS[@]}"
+python3 queen-bee.py pd-time "${DATA_ARGS[@]}"
 ```
 
----
-## Function Specifications  
+### Radio-informed EVPA priors
 
-### `scout_unpolar()`  
-Bayesian evidence computation for an unpolarized model (q = u = 0).  
-- **Outputs:** log-evidence ± uncertainty  
+The agnostic polarization prior is uniform over the physical Stokes disk. The prior-based models sample squared PD and EVPA, allowing a normalized external EVPA prior without changing the event-level likelihood. Supply both the center and width in degrees to specify an informative prior, for example:
 
-### `scout_const()`  
-Inference of constant polarization Stokes parameters (q, u).  
-- **Outputs:** posterior samples, median values, 90% credible intervals, corner plot  
+```bash
+python3 queen-bee.py constant-prior "${DATA_ARGS[@]}" --evpa-center 27 --evpa-sigma 5
+python3 queen-bee.py constant-prior "${DATA_ARGS[@]}" --evpa-center 117 --evpa-sigma 5
+python3 queen-bee.py rotating-prior "${DATA_ARGS[@]}" --evpa-center 27 --evpa-sigma 5
+python3 queen-bee.py constant-prior "${DATA_ARGS[@]}"
+```
 
-### `scout_rot()`  
-Inference of Stokes parameters (q, u) and rotation rate of EVPA.  
-- **Outputs:** posterior samples, median values, 90% credible intervals, corner plot  
+EVPA is axial (modulo 180 degrees). For a radio jet at 27 degrees, the first two examples represent parallel and perpendicular priors. Omit both options for an agnostic EVPA prior. These options are also supported by `pd-energy` and `pd-time`.
 
----
+For evolving models, Stokes parameters refer to the reference time or energy. PD-evolution priors are restricted to physically allowed PD (0–1) over the modeled interval.
 
-## Data Input  
+### Safemode
 
-QUEEN-BEE requires:  
-- **IXPE event level 2 files** (`evt2.fits`)  
-- **Modulation factor files** (`.fits` in `modfact/`)  
-- Source and background region definitions (arcsec) 
-- Source centroid (CCD pixel coordinates) 
-- (optional) for faint sources, background rejected files (`rej.fits') using the standard prescription
+```bash
+python3 queen-bee.py energy-rotating "${DATA_ARGS[@]}" --safemode
+```
 
-All input paths and energy selections (`emin`, `emax`) are configured inside the main script (`queen-bee.py`).  
+All polarized models support `--safemode`, which adds numerical safeguards and parameter checks without changing the intended likelihood. 
+
+### Phase-resolved analysis
+
+The input event files must already contain a `PHASE` column with phases between 0 and 1. QUEEN-BEE does not calculate phases or perform barycentric correction.
+
+```bash
+python3 queen-bee.py constant "${DATA_ARGS[@]}" --phase-bins 10
+python3 queen-bee.py constant "${DATA_ARGS[@]}" --phase-edges 0 0.2 0.5 0.8 1
+```
+
+These options can be used with any model. Source and background events are selected separately in each phase bin, and bins without source-region events are skipped.
+
+### Additional options
+
+| Argument | Description |
+| --- | --- |
+| `--evpa-center`, `--evpa-sigma` | Informative EVPA prior center and width (degrees) |
+| `--rotrate-max` | Maximum absolute EVPA slope in time (default: 200 degrees/day) |
+| `--energy-rotrate-max` | Maximum absolute EVPA slope in energy (default: 200 degrees/keV) |
+| `--pd-rate-max` | Maximum absolute PD slope in energy (default: 0.5 polarization fraction/keV) |
+| `--pd-time-rate-max` | Maximum absolute PD slope in time (default: 0.5 polarization fraction/day) |
+| `--nlive` | Number of live points (default: 500; polarized models) |
+| `--safemode` | Use numerically safeguarded likelihood |
+| `--phase-bins` | Number of equally spaced phase bins |
+| `--phase-edges` | Custom increasing phase boundaries from 0 to 1; mutually exclusive with `--phase-bins` |
+| `--outdir` | Custom output directory |
+| `--plot` | Generate and display a posterior corner plot |
+| `-v, --verbose` | Increase output verbosity |
+| `--version` | Print version and contact information |
+| `-h, --help` | Display available models and options |
 
 ---
 
 ## Output
-- Posterior samples and results are stored in an output directory named:
-  - `<source>_scout_unpolar`
-  - `<source>_scout_const`
-  - `<source>_scout_rot`
-- Corner plots (`.png`) of posterior distributions are generated and displayed.
-- Bilby result files (`.json`, `.h5`) in model-specific output directories    
-- Console printout of posterior median values and 90% credible intervals  
-- Log-evidence values for model comparison 
+
+- Model-specific output directories, including the version number, for example:
+  - `<source>_scout_unpolar_v4.0`
+  - `<source>_scout_const_v4.0`
+  - `<source>_scout_rot_v4.0`
+  - `<source>_scout_const_pa27_sigma5_v4.0`
+  - `<source>_scout_energy_rot_rotmax200_v4.0`
+  - `<source>_scout_energy_evol_agnostic_pmax0.5_v4.0`
+  - `<source>_scout_evol_agnostic_pmax0.5_v4.0`
+- Bilby result files and `posterior_stokes.csv` for polarized models, including q, u, PD (fraction), EVPA (degrees, −90 to +90), and slope parameters as appropriate.
+- `reference_metadata.json` for models with a reference time or energy.
+- Console printout of posterior medians, 90% credible intervals, and log-evidence with sampling uncertainty.
+- Optional corner plots (`--plot`).
+- `unpolarized_evidence.json` for the analytical null model (no sampling uncertainty).
+- Phase-resolved output includes numbered bin directories, `phase_edges.json`, and `phase_summary.csv`.
+
+Evidence differences should be calculated between models fitted to the **same selected events**, using consistent likelihood conventions and documented priors. Use fresh output directories for repeat runs; existing directories are not overwritten or resumed.
 
 ---
 
