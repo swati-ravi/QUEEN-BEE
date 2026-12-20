@@ -4,6 +4,7 @@
 import numpy as np
 from frame_rotate import frame_rotate
 from polar_likelihood_bg import polar_likelihood_bg
+from polar_likelihood_rotate import polar_likelihood_rotate_safe
 
 
 def polar_likelihood_energy_rotate(param, ci, si, mu, energy, eref, area_ratio, count_bg):
@@ -54,4 +55,33 @@ def polar_likelihood_energy_rotate(param, ci, si, mu, energy, eref, area_ratio, 
         q, u, ci_rot, si_rot, mu, area_ratio, count_bg
     )
 
-def polar_likelihood_energy_rotate
+def polar_likelihood_energy_rotate_safe(param, ci, si, mu, energy, eref, area_ratio, count_bg):
+    """
+    Safeguarded likelihood for linear EVPA evolution with energy.
+
+    Parameters
+    ----------
+    param : array_like
+        Parameters [q, u, rotrate_e], with rotrate_e in degrees
+        per keV.
+    ci, si, mu : array_like
+        Photon azimuthal terms and modulation factors.
+    energy : array_like
+        Photon energies in keV.
+    eref : float
+        Reference energy in keV.
+    area_ratio : float
+        Source-to-background extraction area ratio.
+    count_bg : int or float
+        Number of background counts.
+
+    Returns
+    -------
+    float
+        Profile likelihood statistic S = -2 ln L, or infinity
+        for invalid evaluations.
+    """
+    return polar_likelihood_rotate_safe(
+        param, ci, si, mu, energy, eref,
+        area_ratio, count_bg
+    )

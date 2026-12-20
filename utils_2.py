@@ -128,9 +128,10 @@ def mullers_method(func, xi, double=True, itmax=100, stop=0, tol=0.002, **kwargs
     return MullersResult(root,True)
 
 class PolarLikelihoodBG(bilby.core.likelihood.Likelihood):
-    def __init__(self, ci, si, mu, area_ratio, count_bg, fixed_q=None, fixed_u=None):
-        '''
+    def __init__(self, ci, si, mu, area_ratio, count_bg, fixed_q=None, fixed_u=None, safemode=False):
+        """
         Initialize a background-corrected polarimetric likelihood object.
+
         Parameters
         ----------
         ci : array_like
@@ -149,18 +150,20 @@ class PolarLikelihoodBG(bilby.core.likelihood.Likelihood):
         fixed_u : float, optional
             Fixed value of the normalized Stokes parameter U/I.
             If provided, overrides the sampled parameter value.
+        safemode : bool, optional
+            If True, use the numerically safeguarded likelihood.
 
         Notes
         -----
-        - Inherits from `bilby.core.likelihood.Likelihood`.
-        - By default, `q` and `u` are treated as free parameters in the likelihood.
-        - The optional `fixed_q` and `fixed_u` initialize the parameter values.
-          They do not remove these parameters from the free parameter set or
-          prevent later updates by a sampler.
-        - This class is intended for constructing polarization likelihoods 
-          that include explicit background correction.
-        '''
-        super(PolarLikelihoodBG, self).__init__(parameters={'q': None, 'u': None})
+        By default, q and u are treated as free parameters.
+        Fixed parameter values override sampled values during
+        likelihood evaluation, but do not automatically remove
+        those parameters from the sampling prior.
+        """
+        super(PolarLikelihoodBG, self).__init__(
+            parameters={'q': None, 'u': None}
+        )
+
         self.ci = ci
         self.si = si
         self.mu = mu
@@ -168,47 +171,58 @@ class PolarLikelihoodBG(bilby.core.likelihood.Likelihood):
         self.count_bg = count_bg
         self.fixed_q = fixed_q
         self.fixed_u = fixed_u
-        
-        # Initialize parameter values if supplied.
+        self.safemode = safemode
+
+        # Initialize fixed parameter values if supplied
         if self.fixed_q is not None:
             self.parameters['q'] = self.fixed_q
+
         if self.fixed_u is not None:
             self.parameters['u'] = self.fixed_u
 
     def log_likelihood(self):
-        '''
-        Compute the log-likelihood for the background-corrected 
+        """
+        Compute the log-likelihood for the background-corrected
         polarimetric model.
 
         Returns
         -------
         float
-            Log-likelihood value evaluated at the current parameter 
-            values (`q`, `u`).
+            Log-likelihood evaluated at the current parameter
+            values (q, u).
 
         Notes
         -----
-        - Retrieves `q` and `u` from `self.parameters`. If unset, they 
-          default to 0.0 (unpolarized).
-        - Calls `polar_likelihood_bg` to compute the statistic S = -2 ln L.
-        - Converts this statistic to the log-likelihood ln L = -S/2,
-          up to model-independent additive constants.
-        '''
+        Fixed parameter values take precedence over sampled values.
+        Unset parameters default to zero.
+
+        The underlying likelihood function returns the statistic
+        S = -2 ln L, which is converted to ln L = -S/2.
+        """
         q = self.fixed_q if self.fixed_q is not None else self.parameters['q']
         u = self.fixed_u if self.fixed_u is not None else self.parameters['u']
 
         q = 0.0 if q is None else q
         u = 0.0 if u is None else u
-        
-        statistic = polar_likelihood_bg.polar_likelihood_bg(q, u,
-                                         self.ci, self.si, self.mu,
-                                         self.area_ratio, self.count_bg)
+
+        likelihood_func = (
+            polar_likelihood_bg.polar_likelihood_bg_safe
+            if self.safemode
+            else polar_likelihood_bg.polar_likelihood_bg
+        )
+
+        statistic = likelihood_func(
+            q, u, self.ci, self.si, self.mu,
+            self.area_ratio, self.count_bg
+        )
+
         return -0.5 * statistic
+
 
 class PolarLikelihood_PolarBG(bilby.core.likelihood.Likelihood):
     def __init__(self, ci, si, cj, sj, mu, mu_bg, area_ratio, count_bg):
-        '''
-        Initialize a background-corrected polarimetric likelihood object 
+        """
+        Initialize a background-corrected polarimetric likelihood object
         with explicit modeling of polarized background.
 
         Parameters
@@ -222,9 +236,9 @@ class PolarLikelihood_PolarBG(bilby.core.likelihood.Likelihood):
         sj : array_like
             Sine terms of photon azimuthal angles (background events).
         mu : float or array_like
-            Modulation factor(s) for source events.
+            Modulation factor(s) for source-region events.
         mu_bg : float or array_like
-            Modulation factor(s) for background events.
+            Modulation factor(s) for background-region events.
         area_ratio : float
             Ratio of source to background extraction areas.
         count_bg : int or float
@@ -232,17 +246,16 @@ class PolarLikelihood_PolarBG(bilby.core.likelihood.Likelihood):
 
         Notes
         -----
-        - Inherits from `bilby.core.likelihood.Likelihood`.
-        - By default, the free parameters are:
-            - `q`, `u`  : source Stokes parameters (Q/I, U/I).
-            - `qb`, `ub`: background Stokes parameters (Q/I, U/I).
-        - Designed for likelihood evaluation in cases where the 
-          background is itself polarized.
-        '''
-        super(PolarLikelihood_PolarBG, self).__init__(parameters={'q': None, 'u': None, 'qb': None, 'ub': None})
+        The free parameters are q and u for the source polarization,
+        and qb and ub for the background polarization.
+        """
+        super(PolarLikelihood_PolarBG, self).__init__(
+            parameters={'q': None, 'u': None, 'qb': None, 'ub': None}
+        )
+
         self.ci = ci
         self.si = si
-        self.cj = cj 
+        self.cj = cj
         self.sj = sj
         self.mu = mu
         self.mu_bg = mu_bg
@@ -250,40 +263,40 @@ class PolarLikelihood_PolarBG(bilby.core.likelihood.Likelihood):
         self.count_bg = count_bg
 
     def log_likelihood(self):
-        '''
-        Compute the log-likelihood for the polarimetric model with 
+        """
+        Compute the log-likelihood for the polarimetric model with
         polarized background.
-    
+
         Returns
         -------
         float
-            Log-likelihood value evaluated at the current parameter 
-            values (`q`, `u`, `qb`, `ub`).
-    
+            Log-likelihood evaluated at the current parameter
+            values (q, u, qb, ub).
+
         Notes
         -----
-        - Calls `polar_likelihood_polarbg` with the stored source and 
-          background Stokes parameters, event terms, and instrument 
-          configuration.
-        - Converts Herman's statistic S = -2 ln L to the
-        log-likelihood ln L by multiplying by -0.5.
-        - Free parameters include both source polarization (`q`, `u`) 
-          and background polarization (`qb`, `ub`).
-        '''
-        statistic = polar_likelihood_bg.polar_likelihood_polarbg(self.parameters['q'], self.parameters['u'],
-                                        self.parameters['qb'], self.parameters['ub'],
-                                         self.ci, self.si, self.cj, self.sj, self.mu, self.mu_bg,
-                                         self.area_ratio, self.count_bg)
+        The underlying likelihood function returns the statistic
+        S = -2 ln L, which is converted to ln L = -S/2.
+        """
+        statistic = polar_likelihood_bg.polar_likelihood_polarbg(
+            self.parameters['q'], self.parameters['u'],
+            self.parameters['qb'], self.parameters['ub'],
+            self.ci, self.si, self.cj, self.sj,
+            self.mu, self.mu_bg,
+            self.area_ratio, self.count_bg
+        )
+
         return -0.5 * statistic
 
+
 class PolarLikelihoodRotate(bilby.core.likelihood.Likelihood):
-    def __init__(self, ci, si, mu, t, tref, area_ratio, count_bg):
-        '''
-        Initialize a likelihood object for modeling polarization with 
-        a rotating EVPA (polarization angle).
+    def __init__(self, ci, si, mu, t, tref, area_ratio, count_bg, safemode=False):
+        """
+        Initialize a likelihood object for modeling polarization with
+        a linearly rotating EVPA.
 
         Parameters
-       ----------
+        ----------
         ci : array_like
             Cosine terms of photon azimuthal angles (cos(2φ)).
         si : array_like
@@ -292,60 +305,69 @@ class PolarLikelihoodRotate(bilby.core.likelihood.Likelihood):
             Instrument modulation factor(s).
         t : array_like
             Photon arrival times in seconds.
-       tref : float
+        tref : float
             Reference time in seconds, in the same frame as the event times.
         area_ratio : float
             Ratio of source to background extraction areas.
         count_bg : int or float
             Number of background counts.
+        safemode : bool, optional
+            If True, use the numerically safeguarded likelihood.
 
         Notes
         -----
-        - Inherits from `bilby.core.likelihood.Likelihood`.
-        - Defines free parameters:
-            - `q`, `u` : source Stokes parameters (Q/I, U/I).
-            - `rotrate`: EVPA rotation rate in degrees per day.
-        - Designed for likelihood evaluation in time-dependent EVPA 
-          rotation models (e.g., detecting smooth angle swings).
-        '''
-        super(PolarLikelihoodRotate, self).__init__(parameters={'q': None, 'u': None, 'rotrate': None})
+        The free parameters are q and u, defined at the reference
+        time tref, and rotrate, the EVPA rotation rate in degrees per day.
+        """
+        super(PolarLikelihoodRotate, self).__init__(
+            parameters={'q': None, 'u': None, 'rotrate': None}
+        )
+
         self.ci = ci
         self.si = si
         self.mu = mu
-        self.t = t 
+        self.t = t
         self.tref = tref
         self.area_ratio = area_ratio
         self.count_bg = count_bg
+        self.safemode = safemode
 
     def log_likelihood(self):
-        '''
-    Compute the log-likelihood for a rotating EVPA (polarization angle) model.
-    
+        """
+        Compute the log-likelihood for the rotating EVPA model.
+
         Returns
-       -------
+        -------
         float
-            Log-likelihood value evaluated at the current parameter values
-            (`q`, `u`, `rotrate`).
-    
+            Log-likelihood evaluated at the current parameter
+            values (q, u, rotrate).
+
         Notes
         -----
-        - Retrieves parameters from `self.parameters`:
-            - `q`, `u`     : source Stokes parameters (Q/I, U/I).
-            - `rotrate`    : EVPA rotation rate in degrees per day, 
-                         converted internally to degrees per second.
-        - Calls `polar_likelihood_rotate` with the current parameters,
-          photon arrival times, and instrument configuration.
-        - Converts Herman's statistic S = -2 ln L to the
-        log-likelihood ln L by multiplying by -0.5.
-        '''
+        The EVPA rotation rate is sampled in degrees per day and
+        converted internally to degrees per second.
+
+        The underlying likelihood function returns the statistic
+        S = -2 ln L, which is converted to ln L = -S/2.
+        """
         q = self.parameters['q']
         u = self.parameters['u']
         rotrate = self.parameters['rotrate']
-        
-        statistic = polar_likelihood_rotate.polar_likelihood_rotate([q, u, rotrate/86400], self.ci, self.si, self.mu, self.t, self.tref, self.area_ratio, self.count_bg)
-        
-        return -0.5 * statistic
 
+        likelihood_func = (
+            polar_likelihood_rotate.polar_likelihood_rotate_safe
+            if self.safemode
+            else polar_likelihood_rotate.polar_likelihood_rotate
+        )
+
+        statistic = likelihood_func(
+            [q, u, rotrate/86400],
+            self.ci, self.si, self.mu, self.t, self.tref,
+            self.area_ratio, self.count_bg
+        )
+
+        return -0.5 * statistic
+    
 class PolarLikelihoodRotate_PolarBG(bilby.core.likelihood.Likelihood):
     def __init__(self, ci, si, cj, sj, mu, mu_bg, t, tref, area_ratio, count_bg):
         '''

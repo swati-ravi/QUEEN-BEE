@@ -22,7 +22,7 @@ from polarization_priors import polarization_priors, stokes_from_polar, pd_energ
 from pathlib import Path
 import json
 
-__version__ = "3.3"  
+__version__ = "4.0"
 
 WELCOME_BANNER = f"""
 ============================================================
@@ -408,7 +408,7 @@ def scout_unpolar(outdir=None):
 
     return log_evidence
 
-def scout_const(nlive=500, outdir=None, plot=False):
+def scout_const(nlive=500, outdir=None, plot=False, safemode=False):
     """
     Perform Bayesian inference for constant polarization.
 
@@ -420,6 +420,8 @@ def scout_const(nlive=500, outdir=None, plot=False):
         Output directory for the Bayesian analysis.
     plot : bool, optional
         Generate and display a corner plot.
+    safemode : bool, optional
+        Use the numerically safeguarded likelihood.
 
     Returns
     -------
@@ -439,11 +441,13 @@ def scout_const(nlive=500, outdir=None, plot=False):
     )
 
     likelihood = PolarLikelihoodBG(
-        q_src, u_src, mu_src, area_ratios[0], nbg
+        q_src, u_src, mu_src, area_ratios[0], nbg,
+        safemode=safemode
     )
 
     if outdir is None:
-        outdir = f"{source}_scout_const_v{__version__}"
+        safe_tag = "_safe" if safemode else ""
+        outdir = f"{source}_scout_const{safe_tag}_v{__version__}"
 
     if Path(outdir).exists():
         raise FileExistsError(
@@ -459,7 +463,7 @@ def scout_const(nlive=500, outdir=None, plot=False):
     return summarize_result(result, outdir, plot=plot)
 
 
-def scout_rot(rotrate_max=200, nlive=500, outdir=None, plot=False):
+def scout_rot(rotrate_max=200, nlive=500, outdir=None, plot=False, safemode=False):
     """
     Perform Bayesian inference for linearly time-dependent EVPA
     with constant polarization degree.
@@ -474,6 +478,8 @@ def scout_rot(rotrate_max=200, nlive=500, outdir=None, plot=False):
         Output directory for the Bayesian analysis.
     plot : bool, optional
         Generate and display a corner plot.
+    safemode : bool, optional
+        Use the numerically safeguarded likelihood.
 
     Returns
     -------
@@ -500,12 +506,14 @@ def scout_rot(rotrate_max=200, nlive=500, outdir=None, plot=False):
     )
 
     likelihood = PolarLikelihoodRotate(
-        q_src, u_src, mu_src, time_src, tref, area_ratios[0], nbg
+        q_src, u_src, mu_src, time_src, tref, area_ratios[0], nbg,
+        safemode=safemode
     )
 
     if outdir is None:
         rate_tag = "" if rotrate_max == 200 else f"_rotmax{rotrate_max:g}"
-        outdir = f"{source}_scout_rot{rate_tag}_v{__version__}"
+        safe_tag = "_safe" if safemode else ""
+        outdir = f"{source}_scout_rot{safe_tag}{rate_tag}_v{__version__}"
 
     if Path(outdir).exists():
         raise FileExistsError(
@@ -525,7 +533,7 @@ def scout_rot(rotrate_max=200, nlive=500, outdir=None, plot=False):
 
 def scout_polar_prior(rotating=False, psi0_deg=None, sigma_deg=None,
                       rotrate_max=200, nlive=500, outdir=None,
-                      plot=False):
+                      plot=False, safemode=False):
     """
     Perform Bayesian polarization inference using normalized priors
     in polar coordinates.
@@ -548,6 +556,8 @@ def scout_polar_prior(rotating=False, psi0_deg=None, sigma_deg=None,
         Output directory for the Bayesian analysis.
     plot : bool, optional
         Generate and display a corner plot.
+    safemode : bool, optional
+        Use the numerically safeguarded likelihood.
 
     Returns
     -------
@@ -557,8 +567,8 @@ def scout_polar_prior(rotating=False, psi0_deg=None, sigma_deg=None,
 
     Notes
     -----
-    The underlying event-level likelihood is identical to that
-    used by the original QUEEN-BEE models.
+    The underlying event-level likelihood is shared with the
+    constant and rotating models.
 
     Informative EVPA priors are incorporated directly into
     the sampling prior. For rotating models, the prior applies
@@ -571,7 +581,7 @@ def scout_polar_prior(rotating=False, psi0_deg=None, sigma_deg=None,
 
         base_likelihood = PolarLikelihoodRotate(
             q_src, u_src, mu_src, time_src, tref,
-            area_ratios[0], nbg
+            area_ratios[0], nbg, safemode=safemode
         )
 
         priors = polarization_priors(
@@ -582,7 +592,8 @@ def scout_polar_prior(rotating=False, psi0_deg=None, sigma_deg=None,
         model = "constant"
 
         base_likelihood = PolarLikelihoodBG(
-            q_src, u_src, mu_src, area_ratios[0], nbg
+            q_src, u_src, mu_src, area_ratios[0], nbg,
+            safemode=safemode
         )
 
         priors = polarization_priors(
@@ -602,9 +613,10 @@ def scout_polar_prior(rotating=False, psi0_deg=None, sigma_deg=None,
 
     if outdir is None:
         model_tag = "rot" if rotating else "const"
+        safe_tag = "_safe" if safemode else ""
 
         outdir = (
-            f"{source}_scout_{model_tag}_{prior_tag}_"
+            f"{source}_scout_{model_tag}{safe_tag}_{prior_tag}_"
             f"v{__version__}"
         )
 
@@ -870,8 +882,8 @@ if __name__ == "__main__":
 
     args = parser.parse_args()
 
-    if args.safemode and args.model not in ("energy-rotating", "pd-energy"):
-        parser.error("--safemode is currently supported only for energy-dependent models")
+    if args.safemode and args.model == "unpolarized":
+        parser.error("--safemode is not used by the analytical unpolarized model")
 
     if (args.evpa_center is None) != (args.evpa_sigma is None):
         parser.error("--evpa-center and --evpa-sigma must be specified together")
@@ -947,13 +959,15 @@ if __name__ == "__main__":
 
     elif args.model == "constant":
         MODEL_FUNCS[args.model](
-            nlive=nlive, outdir=args.outdir, plot=args.plot
+            nlive=nlive, outdir=args.outdir, plot=args.plot,
+            safemode=args.safemode
         )
 
     elif args.model == "rotating":
         MODEL_FUNCS[args.model](
             rotrate_max=rotrate_max, nlive=nlive,
-            outdir=args.outdir, plot=args.plot
+            outdir=args.outdir, plot=args.plot,
+            safemode=args.safemode
         )
 
     elif args.model in ("constant-prior", "rotating-prior"):
@@ -964,7 +978,8 @@ if __name__ == "__main__":
             rotrate_max=rotrate_max,
             nlive=nlive,
             outdir=args.outdir,
-            plot=args.plot
+            plot=args.plot,
+            safemode=args.safemode
         )
 
     elif args.model == "energy-rotating":

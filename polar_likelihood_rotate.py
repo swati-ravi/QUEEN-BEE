@@ -5,175 +5,170 @@ import numpy as np
 from frame_rotate import frame_rotate
 from likelihood_bg_weights import likelihood_bg_weights, likelihood_polarbg_weights
 import utils_2
+from polar_likelihood_bg import polar_likelihood_bg, _profile_statistic, polar_likelihood_bg_safe
 
-def polar_likelihood_rotate(param,ci,si,mu,t,tref,area_ratio,count_bg):
-    '''
-    Compute the polarization likelihood for a rotating EVPA (polarization angle) 
-    model in IXPE-style Stokes parameter space.
+def polar_likelihood_rotate(param, ci, si, mu, t, tref, area_ratio, count_bg):
+    """
+    Calculate the polarization likelihood statistic for
+    linear EVPA evolution with time.
 
     Parameters
     ----------
-    param : tuple of floats
-        Model parameters (q, u, r):
-        - q : normalized Stokes parameter Q/I for the source.
-        - u : normalized Stokes parameter U/I for the source.
-        - r : EVPA rotation rate in degrees per unit time.
-    ci : array_like
-        Cosine terms of photon azimuthal angles (source events).
-    si : array_like
-        Sine terms of photon azimuthal angles (source events).
-    mu : float
-        Instrument modulation factor.
+    param : array_like
+        Source parameters [q, u, rotrate], where q and u are
+        defined at tref and rotrate is in degrees per second.
+    ci, si : array_like
+        Source-region photon azimuthal terms.
+    mu : float or array_like
+        Instrument modulation factors.
     t : array_like
-        Photon arrival times.
+        Photon arrival times in seconds.
     tref : float
-        Reference time for applying EVPA rotation.
+        Reference time in seconds.
     area_ratio : float
-        Ratio of the source to background extraction areas.
-    count_bg : int
+        Ratio of source to background extraction areas.
+    count_bg : int or float
         Number of background counts.
 
     Returns
     -------
     float
-        Herman's polarization statistic S = -2 ln L, up to
-        parameter-independent additive constants.
+        Profile likelihood statistic S = -2 ln L.
+    """
+    q, u, rotrate = param
 
-    Notes
-    -----
-    - Introduces a rotation in the polarization frame:
-          θ = 2 r (t - tref) in radians
-    - Rotates the Stokes event frame by θ using `frame_rotate`.
-    - Estimates the source normalization `n0` via Muller's method, with 
-      trial values scaled from an initial estimate.
-    - Likelihood is given by:
+    theta = np.deg2rad(2.0*rotrate*(np.asarray(t)-tref))
 
-      L = -2 * Σ log( n0 + n0(q μ ci_rot + u μ si_rot) + count_bg * area_ratio )
-          + 2 n0
+    ci_rot, si_rot = frame_rotate(ci, si, theta)
 
-    - Handles ndarray, list, float, and complex results, reducing complex 
-      values to their real part.
-    '''
+    return polar_likelihood_bg(
+        q, u, ci_rot, si_rot, mu, area_ratio, count_bg
+    )
 
-    q, u, r = param 
 
-    theta = 2*r*(t-tref)*np.deg2rad(1)
-
-    ### rotate according to theta
-    ci_rot,si_rot = frame_rotate(ci,si,theta)
-
-    ### estimating n0
-    n0_est_ratio = np.array([0.7, 1.0, 1.3])
-    n0_est = len(ci) - area_ratio * count_bg
-    n0_input = n0_est * n0_est_ratio
-    kwargs = {'q': q, 'u': u, 'ci': ci_rot, 'si': si_rot, 'mu': mu, 'area_ratio': area_ratio, 'count_bg': count_bg}
-    muller_result = utils_2.mullers_method(func=likelihood_bg_weights, xi=n0_input, double=True, itmax=1000, stop=0, tol=0.01/n0_est, **kwargs)
-    n0_solution = muller_result.root if muller_result.converged else None 
-
-    ### form the likelihood
-    if muller_result.converged:
-        likelihood = -2 * np.sum( np.log( n0_solution + n0_solution*q*mu*ci_rot + n0_solution*u*mu*si_rot + count_bg*area_ratio ) ) + 2*n0_solution
-    else:
-        likelihood = float('inf')
-
-    if isinstance(likelihood, (np.ndarray, list)):
-        return float(likelihood[0])
-    elif isinstance(likelihood, float):
-        return likelihood 
-    elif isinstance(likelihood, complex):
-        return np.real(likelihood)
-    else: 
-        raise TypeError("likelihood must be an np.ndarray, list, or float... but it is {0}".format(type(likelihood)))
-
-def polar_likelihood_rotate_polarbg(param,ci,si,cj,sj,mu,mu_bg,t,tref,area_ratio,count_bg):
-    '''
-    Compute the polarization likelihood for a rotating EVPA model 
-    including explicit background polarization contributions.
+def polar_likelihood_rotate_polarbg(param, ci, si, cj, sj, mu, mu_bg, t, tref, area_ratio, count_bg):
+    """
+    Calculate the likelihood statistic for a rotating source
+    with stationary polarized background.
 
     Parameters
     ----------
-    param : tuple of floats
-        Model parameters (q, u, qb, ub, r):
-        - q : normalized Stokes parameter Q/I for the source.
-        - u : normalized Stokes parameter U/I for the source.
-        - qb : normalized Stokes parameter Q/I for the background.
-        - ub : normalized Stokes parameter U/I for the background.
-        - r : EVPA rotation rate in degrees per unit time.
-    ci : array_like
-        Cosine terms of photon azimuthal angles (source events).
-    si : array_like
-        Sine terms of photon azimuthal angles (source events).
-    cj : array_like
-        Cosine terms of photon azimuthal angles (background events).
-    sj : array_like
-        Sine terms of photon azimuthal angles (background events).
-    mu : float
-        Instrument modulation factor for the source.
-    mu_bg : float
-        Instrument modulation factor for the background.
+    param : array_like
+        Parameters [q, u, qb, ub, rotrate], where rotrate
+        is in degrees per second.
+    ci, si : array_like
+        Source-region photon azimuthal terms.
+    cj, sj : array_like
+        Background-region photon azimuthal terms.
+    mu, mu_bg : float or array_like
+        Source-region and background-region modulation factors.
     t : array_like
-        Photon arrival times.
+        Photon arrival times in seconds.
     tref : float
-        Reference time for applying EVPA rotation.
+        Reference time in seconds.
     area_ratio : float
-        Ratio of the source to background extraction areas.
-    count_bg : int
+        Ratio of source to background extraction areas.
+    count_bg : int or float
         Number of background counts.
 
     Returns
     -------
     float
-        Herman's polarization statistic S = -2 ln L, up to
-        parameter-independent additive constants.
+        Profile likelihood statistic S = -2 ln L.
+    """
+    q, u, qb, ub, rotrate = param
 
-    Notes
-    -----
-    - Introduces a rotation in the polarization frame:
-          θ = 2 r (t - tref) in radians
-    - Rotates the Stokes event frame by θ using `frame_rotate`.
-    - Estimates the source normalization `n0` via Muller's method, 
-      starting from scaled trial values.
-    - Likelihood is given by:
+    ci, si, cj, sj, mu, mu_bg = map(
+        np.asarray, (ci, si, cj, sj, mu, mu_bg)
+    )
 
-      L = -2 * Σ log( n0 + n0(q μ ci_rot + u μ si_rot) 
-                      + count_bg * area_ratio (1 + qb μ ci_rot + ub μ si_rot) )
-          + 2 n0
-          - 2 * Σ log(1 + qb μ_bg cj + ub μ_bg sj)
+    theta = np.deg2rad(2.0*rotrate*(np.asarray(t)-tref))
 
-    - Handles ndarray, list, float, and complex results, reducing complex 
-      values to their real part.
+    ci_rot, si_rot = frame_rotate(ci, si, theta)
 
-    '''
-    q, u, qb, ub, r = param 
+    g = 1.0 + mu*(q*ci_rot + u*si_rot)
+    h = 1.0 + mu*(qb*ci + ub*si)
+    h_bg = 1.0 + mu_bg*(qb*cj + ub*sj)
 
-    theta = 2*r*(t-tref)*np.deg2rad(1)
+    if (
+        np.iscomplexobj(h_bg)
+        or np.any(~np.isfinite(h_bg))
+        or np.any(h_bg <= 0)
+    ):
+        return np.inf
 
-    ### rotate according to theta
-    ci_rot,si_rot = frame_rotate(ci,si,theta)
+    background = area_ratio * count_bg * h
 
-    ### estimating n0
-    n0_est_ratio = np.array([0.7, 1.0, 1.3])
-    n0_est = len(ci) - area_ratio * count_bg
-    n0_input = n0_est * n0_est_ratio
-    kwargs = {'q': q, 'u': u, 'qb': qb, 'ub':ub, 'ci': ci_rot, 'si': si_rot, 'mu': mu, 'area_ratio': area_ratio, 'count_bg': count_bg}
-    muller_result = utils_2.mullers_method(func=likelihood_polarbg_weights, xi=n0_input, double=True, itmax=1000, stop=0, tol=0.01/n0_est, **kwargs)
-    n0_solution = muller_result.root if muller_result.converged else None 
+    statistic = _profile_statistic(g, background)
+    statistic -= 2.0*np.sum(np.log(h_bg))
 
-    ### form the likelihood
-    if muller_result.converged:
-        likelihood = -2 * np.sum( np.log( n0_solution + n0_solution*q*mu*ci_rot + n0_solution*u*mu*si_rot + count_bg*area_ratio*(1+qb*mu*ci_rot+ub*mu*si_rot) ) ) + 2*n0_solution - 2*np.sum(np.log(1+qb*mu_bg*cj+ub*mu_bg*sj))
-    else:
-        likelihood = float('inf')
+    return float(statistic) if np.isfinite(statistic) else np.inf
 
-    if isinstance(likelihood, (np.ndarray, list)):
-        return float(likelihood[0])
-    elif isinstance(likelihood, float):
-        return likelihood 
-    elif isinstance(likelihood, complex):
-        return np.real(likelihood)
-    else: 
-        raise TypeError("likelihood must be an np.ndarray, list, or float... but it is {0}".format(type(likelihood)))
+def polar_likelihood_rotate_safe(param, ci, si, mu, t, tref,
+                                 area_ratio, count_bg):
+    """
+    Safeguarded likelihood for linear EVPA evolution.
 
+    Parameters
+    ----------
+    param : array_like
+        Parameters [q, u, rotrate], with rotrate in degrees
+        per second.
+    ci, si, mu : array_like
+        Photon azimuthal terms and modulation factors.
+    t : array_like
+        Photon arrival times in seconds.
+    tref : float
+        Reference time in seconds.
+    area_ratio : float
+        Source-to-background extraction area ratio.
+    count_bg : int or float
+        Number of background counts.
 
+    Returns
+    -------
+    float
+        Profile likelihood statistic S = -2 ln L, or infinity
+        for invalid evaluations.
+    """
+    try:
+        param = np.asarray(param)
+
+        if (
+            param.shape != (3,)
+            or np.iscomplexobj(param)
+            or not np.all(np.isfinite(param))
+        ):
+            return np.inf
+
+        q, u, rotrate = param
+
+        ci, si, t = map(np.asarray, (ci, si, t))
+
+        if (
+            ci.ndim != 1
+            or si.shape != ci.shape
+            or t.shape != ci.shape
+            or np.ndim(tref) != 0
+        ):
+            return np.inf
+
+        for arr in (ci, si, t, tref):
+            if np.iscomplexobj(arr) or not np.all(np.isfinite(arr)):
+                return np.inf
+
+        with np.errstate(divide="raise", invalid="raise", over="raise"):
+
+            theta = np.deg2rad(2.0*rotrate*(t-tref))
+
+            ci_rot, si_rot = frame_rotate(ci, si, theta)
+
+            return polar_likelihood_bg_safe(
+                q, u, ci_rot, si_rot, mu,
+                area_ratio, count_bg
+            )
+
+    except (TypeError, ValueError, FloatingPointError, OverflowError):
+        return np.inf
 
 

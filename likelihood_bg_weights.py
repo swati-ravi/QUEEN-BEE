@@ -1,137 +1,168 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-from __future__ import division, print_function
+"""
+Source-count likelihood equations for IXPE polarization analysis.
+"""
+
 import numpy as np
-from tqdm import tqdm
+from scipy.optimize import brentq
 
-def likelihood_bg_weights(n0,q,u,ci,si,mu,area_ratio,count_bg):
-    '''
-    Compute the background-weighted likelihood function used in solving 
-    for the source normalization parameter n0 in IXPE-style polarization analysis.
 
-    Parameters
-    ----------
-    n0 : float or array_like
-        Trial values of the source normalization parameter.
-    q : float
-        Normalized Stokes parameter Q/I for the source.
-    u : float
-        Normalized Stokes parameter U/I for the source.
-    ci : array_like
-        Cosine terms of photon azimuthal angles.
-    si : array_like
-        Sine terms of photon azimuthal angles.
-    mu : array_like
-        Instrument modulation factor(s), reshaped internally for broadcasting.
-    area_ratio : float
-        Ratio of source to background extraction areas.
-    count_bg : int
-        Number of background counts.
-
-    Returns
-    -------
-    float or ndarray
-        Weighted sum function (Σ wᵢ - 1.0) used as the root-finding 
-        target in Muller's method. A zero crossing corresponds to the 
-        best-fit normalization n0.
-
-    Notes
-    -----
-    - Implements the weight definition:
-
-          wᵢ = [ n0 + n0 (q μ cᵢ + u μ sᵢ) + count_bg × area_ratio ]⁻¹
-
-      and computes:
-
-          Σ wᵢ - 1.0
-
-    - This function is called iteratively by Muller's method within 
-      likelihood evaluations (e.g., `polar_likelihood_bg`).
-    - Handles both scalar and vector inputs for `n0`.
-    '''
-    nevt = len(ci) 
-    sum_weights = np.zeros_like(n0)
-
-    mu = mu.reshape(-1, 1)  # Reshaping mu to make its dimension compatible for broadcasting
-    ci = ci.reshape(-1, 1)  
-    si = si.reshape(-1, 1)  
-
-    sum_weights = np.sum(1.0 / (n0 + n0*q*mu*ci + n0*u*mu*si + count_bg*area_ratio), axis=0)
-
-    return sum_weights-1.0
-
-def likelihood_polarbg_weights(n0,q,u,qb,ub,ci,si,mu,area_ratio,count_bg):
-    '''
-    Compute the background-weighted likelihood function including 
-    polarized background contributions, used to solve for the 
-    source normalization parameter n0 in IXPE-style polarization analysis.
+def likelihood_bg_weights(n0, q, u, ci, si, mu, area_ratio, count_bg):
+    """
+    Evaluate the derivative of the log-likelihood with respect
+    to the expected source counts, assuming unpolarized background.
 
     Parameters
     ----------
     n0 : float or array_like
-        Trial values of the source normalization parameter.
-    q : float
-        Normalized Stokes parameter Q/I for the source.
-    u : float
-        Normalized Stokes parameter U/I for the source.
-    qb : float
-        Normalized Stokes parameter Q/I for the background.
-    ub : float
-        Normalized Stokes parameter U/I for the background.
-    ci : array_like
-        Cosine terms of photon azimuthal angles (source events).
-    si : array_like
-        Sine terms of photon azimuthal angles (source events).
-    mu : array_like
-        Instrument modulation factor(s), reshaped internally for broadcasting.
+        Expected number of source counts.
+    q, u : float
+        Normalized source Stokes parameters.
+    ci, si : array_like
+        Cosine and sine terms of twice the photon azimuthal angles.
+    mu : float or array_like
+        Instrument modulation factors.
     area_ratio : float
         Ratio of source to background extraction areas.
-    count_bg : int
+    count_bg : int or float
         Number of background counts.
 
     Returns
     -------
-    float or ndarray
-        Weighted sum function (Σ wᵢ - 1.0) used as the root-finding 
-        target in Muller's method. A zero crossing corresponds to the 
-        best-fit normalization n0.
+    array_like
+        Derivative of the log-likelihood with respect to n0.
+        A zero corresponds to a stationary point of the likelihood.
+    """
+    mu = np.asarray(mu).reshape(-1, 1)
+    ci = np.asarray(ci).reshape(-1, 1)
+    si = np.asarray(si).reshape(-1, 1)
+
+    g = 1.0 + q*mu*ci + u*mu*si
+    background = area_ratio * count_bg
+
+    return np.sum(g / (n0*g + background), axis=0) - 1.0
+
+
+def likelihood_polarbg_weights(n0, q, u, qb, ub, ci, si, mu,
+                               area_ratio, count_bg):
+    """
+    Evaluate the derivative of the log-likelihood with respect
+    to the expected source counts, including polarized background.
+
+    Parameters
+    ----------
+    n0 : float or array_like
+        Expected number of source counts.
+    q, u : float
+        Normalized source Stokes parameters.
+    qb, ub : float
+        Normalized background Stokes parameters.
+    ci, si : array_like
+        Cosine and sine terms of twice the photon azimuthal angles.
+    mu : float or array_like
+        Instrument modulation factors.
+    area_ratio : float
+        Ratio of source to background extraction areas.
+    count_bg : int or float
+        Number of background counts.
+
+    Returns
+    -------
+    array_like
+        Derivative of the log-likelihood with respect to n0.
+        A zero corresponds to a stationary point of the likelihood.
+    """
+    mu = np.asarray(mu).reshape(-1, 1)
+    ci = np.asarray(ci).reshape(-1, 1)
+    si = np.asarray(si).reshape(-1, 1)
+
+    g = 1.0 + q*mu*ci + u*mu*si
+    h = 1.0 + qb*mu*ci + ub*mu*si
+
+    background = area_ratio * count_bg * h
+
+    return np.sum(g / (n0*g + background), axis=0) - 1.0
+
+def solve_source_counts(g, background):
+    """
+    Determine the nonnegative source-count normalization that
+    maximizes the polarization log-likelihood.
+
+    Parameters
+    ----------
+    g : array_like
+        Source polarization modulation term for each event.
+    background : float or array_like
+        Expected background contribution to each event.
+
+    Returns
+    -------
+    float
+        Maximum-likelihood estimate of the expected source counts.
+
+    Raises
+    ------
+    ValueError
+        If the modulation or background terms are invalid.
 
     Notes
     -----
-    - Implements the weight definition:
+    The derivative of the log-likelihood is monotonically decreasing.
+    Brent's method is used to locate its root within physical bounds.
+    The boundary solution n0 = 0 is permitted.
+    """
+    g = np.asarray(g)
+    background = np.asarray(background)
 
-          wᵢ = [ n0 + n0(q μ cᵢ + u μ sᵢ) 
-                  + count_bg × area_ratio (1 + q_b μ cᵢ + u_b μ sᵢ) ]⁻¹
+    if g.ndim != 1:
+        raise ValueError("g must be a one-dimensional event array.")
 
-      and computes:
+    if np.iscomplexobj(g) or np.iscomplexobj(background):
+        raise ValueError("Modulation and background must be real.")
 
-          Σ wᵢ - 1.0
+    g = g.astype(float, copy=False)
+    background = np.broadcast_to(
+        background.astype(float, copy=False), g.shape
+    )
 
-    - Extends `likelihood_bg_weights` by including background 
-      polarization terms `(q_b, u_b)`.
-    - Handles both scalar and vector inputs for `n0`.
-    '''
-    nevt = len(ci) 
-    sum_weights = np.zeros_like(n0)
+    if (
+        np.any(~np.isfinite(g))
+        or np.any(~np.isfinite(background))
+        or np.any(g < 0)
+        or np.any(background < 0)
+    ):
+        raise ValueError("Invalid modulation or background terms.")
 
-    mu = mu.reshape(-1, 1)  # Reshaping mu to make its dimension compatible for broadcasting
-    ci = ci.reshape(-1, 1)  
-    si = si.reshape(-1, 1)  
+    if np.any((g == 0) & (background == 0)):
+        raise ValueError("An event has identically zero intensity.")
 
-    sum_weights = np.sum(1.0 / (n0 + n0*q*mu*ci + n0*u*mu*si + count_bg*area_ratio*(1 + qb*mu*ci + ub*mu*si) ), axis=0)
+    N = len(g)
 
-    return sum_weights-1.0
+    if N == 0:
+        return 0.0
 
+    # Analytical solution for zero background
+    if np.all(background == 0):
+        return float(N)
 
+    def score(n0):
+        return float(
+            np.sum(g / (n0*g + background)) - 1.0
+        )
 
+    # Physical bounds on the source-count normalization
+    lower = float(np.count_nonzero(background == 0))
+    upper = float(N)
 
+    if score(lower) <= 0:
+        return lower
 
+    if score(upper) >= 0:
+        return upper
 
-
-
-
-
-
-
-
-
+    return brentq(
+        score, lower, upper,
+        xtol=1e-8,
+        rtol=1e-12
+    )
