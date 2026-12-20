@@ -51,7 +51,7 @@ Polarized models return posterior samples, median values, 90% credible intervals
 To test the version 4.0 development branch, clone the repository and install dependencies:
 
 ```bash
-git clone -b radio-informed-priors https://github.com/swati-ravi/QUEEN-BEE
+git clone -b v4.0-dev https://github.com/swati-ravi/QUEEN-BEE
 cd QUEEN-BEE
 pip install -r requirements.txt
 ```
@@ -60,7 +60,7 @@ For an existing clone:
 
 ```bash
 git fetch origin
-git checkout radio-informed-priors
+git checkout v4.0-dev
 git pull --ff-only
 ```
 
