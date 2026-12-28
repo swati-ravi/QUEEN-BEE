@@ -24,6 +24,7 @@ from polarization_priors import pd_time_priors, pd_time_slope
 from phase_selection import phase_edges, run_phase_bins
 from pathlib import Path
 import json
+import re
 
 __version__ = "4.0"
 
@@ -185,18 +186,21 @@ def setup(tmin=None, tmax=None, return_phase=False):
         raise ValueError("Modulation-factor file and event template are required.")
 
     calibration = resolve_modfact_path(modfact, modfact_directory)
-    modf_w = fits.open(calibration)['SPECRESP'].data
-    energy_w = 0.5 * (modf_w['ENERG_LO'] + modf_w['ENERG_HI'])
-    mu_w = modf_w['SPECRESP']
 
-    modf_uw = fits.open(calibration)['SPECRESP'].data
-    energy_uw = 0.5 * (modf_uw['ENERG_LO'] + modf_uw['ENERG_HI'])
-    mu_uw = modf_uw['SPECRESP']
+    def calibration_curve(du, weighted):
+        name = re.sub(r"_d[123]_", f"_d{du}_", calibration.name)
+        name = name.replace("_alpha075", "")
+        if weighted:
+            name = name.replace("_mfact", "_alpha075_mfact")
+        modf = fits.open(calibration.with_name(name))['SPECRESP'].data
+        return 0.5 * (modf['ENERG_LO'] + modf['ENERG_HI']), modf['SPECRESP']
 
     eventfiles = np.array([eventdir.format(i) for i in range(1,4)])
 
     header = fits.open(eventfiles[0])[1].header
-    events = np.concatenate([fits.open(eventfiles[i])[1].data for i in range(len(eventfiles))])
+    tables = [fits.open(f)[1].data for f in eventfiles]
+    events = np.concatenate(tables)
+    du = np.repeat([1, 2, 3], [len(t) for t in tables])
 
     scale = header['TCDLT7'] if header['TCDLT7'] > 0 else header['TCDLT8']
     t0 = header['TSTART']
@@ -245,13 +249,15 @@ def setup(tmin=None, tmax=None, return_phase=False):
 
     alpha = wt1**(4/3)
 
-    aa = -0.28 
-    bb = 0.2 
-    cc = 0.21 
-    dd = 1.0/18.5 
-    mu0 = (1.0 / ((-aa - bb * energy)**(-4) + (-cc - dd * energy)**(-4)))**0.25
+    # Per-detector calibration: mu0 unweighted, mu1 weighted (alpha075)
+    du = du[conditions][time_mask]
+    mu0 = np.empty(nevt)
+    mu1 = np.empty(nevt)
+    for d in (1, 2, 3):
+        sel = du == d
+        mu0[sel] = np.interp(energy[sel], *calibration_curve(d, weighted=False))
+        mu1[sel] = np.interp(energy[sel], *calibration_curve(d, weighted=True))
 
-    mu1 = interp1d(energy_w, mu_w, kind='linear', fill_value='extrapolate')(energy)
     mu2 = 0.05 + 0.80 * alpha
 
     center_extra = 0.476 + 0.0011 * pi 
