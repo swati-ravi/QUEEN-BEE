@@ -191,7 +191,7 @@ These options can be used with any model. Source and background events are selec
 | `--evpa-center`, `--evpa-sigma` | Informative EVPA prior center and width (degrees) |
 | `--rotrate-max` | Maximum absolute EVPA slope in time (default: 200 degrees/day) |
 | `--energy-rotrate-max` | Maximum absolute EVPA slope in energy (default: 200 degrees/keV) |
-| `--pd-rate-max` | Maximum absolute PD slope in energy (default: 0.5 polarization fraction/keV) |
+| `--pd-rate-max` | Maximum absolute PD slope in energy (polarization fraction/keV; default: limited only by 0 <= PD <= 1 across the band) |
 | `--pd-time-rate-max` | Maximum absolute PD slope in time (default: 0.5 polarization fraction/day) |
 | `--nlive` | Number of live points (default: 500; polarized models) |
 | `--safemode` | Use numerically safeguarded likelihood |
@@ -213,7 +213,7 @@ These options can be used with any model. Source and background events are selec
   - `<source>_scout_rot_v4.0`
   - `<source>_scout_const_pa27_sigma5_v4.0`
   - `<source>_scout_energy_rot_rotmax200_v4.0`
-  - `<source>_scout_energy_evol_agnostic_pmax0.5_v4.0`
+  - `<source>_scout_energy_evol_agnostic_pmaxinf_v4.0`
   - `<source>_scout_evol_agnostic_pmax0.5_v4.0`
 - Bilby result files and `posterior_stokes.csv` for polarized models, including q, u, PD (fraction), EVPA (degrees, −90 to +90), and slope parameters as appropriate.
 - `reference_metadata.json` for models with a reference time or energy.

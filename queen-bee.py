@@ -747,7 +747,7 @@ def scout_energy_rot(rotrate_max=200, safemode=False, nlive=500, outdir=None, pl
     )
 
 
-def scout_energy_evol(p_rate_max=0.5, safemode=False, psi0_deg=None, sigma_deg=None, nlive=500, outdir=None, plot=False):
+def scout_energy_evol(p_rate_max=np.inf, safemode=False, psi0_deg=None, sigma_deg=None, nlive=500, outdir=None, plot=False):
     """
     Perform Bayesian inference for linearly energy-dependent
     polarization degree with constant EVPA.
@@ -775,7 +775,7 @@ def scout_energy_evol(p_rate_max=0.5, safemode=False, psi0_deg=None, sigma_deg=N
         Nested-sampling results, including posterior samples
         and Bayesian evidence.
     """
-    if not np.isfinite(p_rate_max) or p_rate_max <= 0:
+    if np.isnan(p_rate_max) or p_rate_max <= 0:
         raise ValueError("PD slope limit must be positive.")
 
     eref = 0.5 * (emin + emax)
@@ -1160,7 +1160,7 @@ if __name__ == "__main__":
 
     parser.add_argument(
         "--pd-rate-max", type=float, default=None,
-        help="Maximum absolute PD slope in polarization fraction/keV (default: 0.5)"
+        help="Maximum absolute PD slope in polarization fraction/keV (default: limited only by 0 <= PD <= 1 across the band)"
     )
     
     parser.add_argument(
@@ -1277,7 +1277,7 @@ if __name__ == "__main__":
     energy_rotrate_max = (
         200 if args.energy_rotrate_max is None else args.energy_rotrate_max
     )
-    p_rate_max = 0.5 if args.pd_rate_max is None else args.pd_rate_max
+    p_rate_max = np.inf if args.pd_rate_max is None else args.pd_rate_max
     pd_time_rate_max = (
         0.5 if args.pd_time_rate_max is None else args.pd_time_rate_max
     )
