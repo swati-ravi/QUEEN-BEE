@@ -179,6 +179,7 @@ def qu_likelihood_bg(qi,ui,wi,mu_i,mu0_i,area_ratio,count_bg,count_bg_wt):
         err_matrix = inv(hessian)
     except np.linalg.LinAlgError:
         print("Inversion failed or small pivot -- accuracy questioned")
+        err_matrix = np.full((2, 2), np.nan)
 
     qu_err = np.array([ np.sqrt(abs(err_matrix[0, 0])), np.sqrt(abs(err_matrix[1, 1])) ])
 
@@ -209,6 +210,7 @@ def qu_likelihood_bg(qi,ui,wi,mu_i,mu0_i,area_ratio,count_bg,count_bg_wt):
         err_matrix = inv(hessian)
     except np.linalg.LinAlgError:
         print("Inversion failed or small pivot -- accuracy questioned")
+        err_matrix = np.full((2, 2), np.nan)
 
     poln_err = np.sqrt(abs(err_matrix[0, 0]))
     evpa_err = np.sqrt(abs(err_matrix[1, 1]))

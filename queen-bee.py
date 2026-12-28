@@ -964,7 +964,7 @@ def run_selected_model(data, args, outdir, nlive, rotrate_max,
 
     logger.debug(f"area_ratios={area_ratios}, nbg={nbg}")
 
-    if diagnostics:
+    if diagnostics and args.verbose:
         nsrc, qu_simple, qu_simple_err, qu, qu_err, poln, poln_err, evpa, evpa_err, qu_wt, qu_wt_err, poln_wt, poln_wt_err = polarization_bg_radii(
             r_max, r, evtq, evtu, weight, mu, mu0,
             nbg, nbg_wt, area_ratios
