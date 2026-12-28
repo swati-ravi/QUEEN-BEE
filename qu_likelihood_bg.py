@@ -146,8 +146,8 @@ def qu_likelihood_bg(qi,ui,wi,mu_i,mu0_i,area_ratio,count_bg,count_bg_wt):
     net_var_i = var_i - bg_wt 
 
     ##### Computing weighted q, u, and p 
-    mubar = np.mean(mu_i)
-    qu_wt = np.array([ np.sum(2*wi*ci)/var_i/mubar, np.sum(2*wi*si)/var_i/mubar ])
+    mubar = np.sum(wi * mu_i) / var_i
+    qu_wt = np.array([ np.sum(2*wi*ci)/net_var_i/mubar, np.sum(2*wi*si)/net_var_i/mubar ])
     poln_wt = np.sqrt( np.sum(qu_wt**2) )
 
     qu_wt_err = np.array([ np.sqrt(w2 * ( 2/mubar**2 - qu_wt[0]**2 ) ) / net_var_i, np.sqrt( w2 * ( 2/mubar**2 - qu_wt[1]**2 ) )/ net_var_i ])
