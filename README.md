@@ -109,6 +109,8 @@ All other data configuration is provided through the command line:
 | `--reg` | Source extraction radius (arcsec) | 60 |
 | `--r-innerbg` | Inner background radius (arcsec) | 150 |
 | `--r-outerbg` | Outer background radius (arcsec) | 300 |
+| `--mu-model` | `event` (track-shape formula) or `curve` (`--modfact` calibration) | event |
+| `--no-bg-flag` | Do not apply the `bg_flag` event cut | cut applied |
 
 For example, `--modfact 20240101` resolves to `ixpe_d1_obssim20240101_mfact_v013.fits` in the configured directory. Specify the appropriate calibration date for the observation; it is not inferred from the event files. A full filename or absolute path can be supplied instead. The loader substitutes the matching DU1-DU3 files, and the `alpha075` versions for the weighted diagnostics, from the same directory.
 

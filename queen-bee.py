@@ -63,6 +63,8 @@ y_center = 300.0
 reg = 60.0
 r_innerbg = 150.0
 r_outerbg = 300.0
+mu_model = "event"
+use_bg_flag = True
 
 
 def resolve_modfact_path(filename, directory=None):
@@ -220,7 +222,7 @@ def setup(tmin=None, tmax=None, return_phase=False):
     bad1 = (alpha > a1 + b1*(events_energy-nrg0))
     bad2 = (alpha > a2 + b2*(events_energy-nrg0))
     bad = bad1 | bad2 
-    good = ~bad 
+    good = ~bad if use_bg_flag else np.ones(len(bad), dtype=bool)
 
     conditions = (events_energy >= emin) & (events_energy <= emax) & good & (np.isfinite(events['X'])) & (np.isfinite(events['Y']))
     
@@ -278,6 +280,10 @@ def setup(tmin=None, tmax=None, return_phase=False):
 
     delta_mu = norm_extra * np.exp( -0.5*(np.sqrt(alpha) - center_extra )**2 / sigma2_extra  )
     mu2 += delta_mu
+
+    # Optionally use the energy-dependent calibration curve instead
+    if mu_model == "curve":
+        mu2 = mu0
 
     size = reg/arcsec_per_pix #60'' is the default source region size; can change 
 
@@ -1129,6 +1135,16 @@ if __name__ == "__main__":
         help="Outer background radius in arcsec (default: 300)"
     )
 
+    data_options.add_argument(
+        "--mu-model", choices=("event", "curve"), default="event",
+        help="Modulation factors: event-level formula or --modfact calibration curve (default: event)"
+    )
+
+    data_options.add_argument(
+        "--no-bg-flag", action="store_true",
+        help="Do not apply the bg_flag event cut"
+    )
+
     parser.add_argument(
         "--evpa-center", type=float, default=None,
         help="Central EVPA of the informative prior in degrees"
@@ -1204,6 +1220,13 @@ if __name__ == "__main__":
 
     if not source:
         parser.error("--source must not be empty")
+
+    mu_model = args.mu_model
+    use_bg_flag = not args.no_bg_flag
+    if mu_model == "curve":
+        source += "_mucurve"
+    if not use_bg_flag:
+        source += "_nobgflag"
 
     if not np.all(np.isfinite([
         emin, emax, x_center, y_center, reg, r_innerbg, r_outerbg
