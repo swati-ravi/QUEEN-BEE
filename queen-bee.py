@@ -1204,8 +1204,8 @@ if __name__ == "__main__":
     ])):
         parser.error("Data configuration values must be finite")
 
-    if not (0 <= emin < emax):
-        parser.error("Energy limits must satisfy 0 <= emin < emax")
+    if not (2 <= emin < emax):
+        parser.error("Energy limits must satisfy 2 <= emin < emax")
 
     if not (0 < reg <= r_innerbg < r_outerbg):
         parser.error("Extraction radii must satisfy 0 < reg <= r-innerbg < r-outerbg")
