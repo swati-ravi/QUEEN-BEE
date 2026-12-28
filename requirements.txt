@@ -1,7 +1,7 @@
 numpy
 scipy
 astropy
-bilby
+bilby<3
 mpmath
 matplotlib
 corner
