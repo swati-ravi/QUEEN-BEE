@@ -284,13 +284,17 @@ def run_phase_bins(data, phases, edges, runner, outdir,
         else:
             bin_dir = str(root / f"phase_{i+1:03d}")
 
-            result = runner(selected, bin_dir)
-
-            row.update(phase_result_summary(result))
-            row.update({
-                "status": "completed",
-                "outdir": bin_dir
-            })
+            try:
+                result = runner(selected, bin_dir)
+            except ValueError as error:
+                print(f"Phase bin {i+1} failed: {error}")
+                row["status"] = f"failed: {error}"
+            else:
+                row.update(phase_result_summary(result))
+                row.update({
+                    "status": "completed",
+                    "outdir": bin_dir
+                })
 
         rows.append(row)
 
