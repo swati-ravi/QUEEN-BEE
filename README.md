@@ -22,6 +22,7 @@ Version 4.0 additionally introduces:
 - Time- and energy-dependent EVPA and PD models, with numerically safeguarded likelihoods.
 - General phase-resolved analysis using user-defined phase bins.
 - Command-line data configuration, standardized posterior summaries, and versioned output directories.
+- Track-dependent modulation factors calibrated to the official IXPE curves, now used by default (`--mu-model calibrated`). The `bg_flag` event cut is no longer applied by default.
 
 The source-count normalization is profiled, not marginalized; the evidence is evaluated using this profile likelihood and the specified polarization priors. Users should rerun analyses performed with affected versions using fresh output directories. Previously calculated evidences cannot generally be corrected by dividing them by two.
 
