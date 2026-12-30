@@ -54,6 +54,7 @@ To test the version 4.0 development branch, clone the repository and install dep
 git clone -b v4.0-dev https://github.com/swati-ravi/QUEEN-BEE
 cd QUEEN-BEE
 pip install -r requirements.txt
+pip install ixpeobssim   # provides the calibration files
 ```
 
 For an existing clone:
@@ -80,6 +81,52 @@ Dependencies are listed in `requirements.txt`. Core packages include:
 
 ---
 
+## Quick start
+
+1. Find the source centroid in **physical** pixel coordinates, for example with a circle region and *Region > Centroid* in SAOImage DS9.
+2. Run the unpolarized and constant models, replacing the paths, centroid and calibration date with your own:
+
+```bash
+python3 queen-bee.py unpolarized --source my_source \
+    --eventdir "/path/to/event_l2/ixpe01234567_det{0}_evt2_v01.fits" \
+    --x-center 300 --y-center 300 --modfact 20240701 \
+    --mu-model curve --no-bg-flag
+
+python3 queen-bee.py constant --source my_source \
+    --eventdir "/path/to/event_l2/ixpe01234567_det{0}_evt2_v01.fits" \
+    --x-center 300 --y-center 300 --modfact 20240701 \
+    --mu-model curve --no-bg-flag
+```
+
+The difference between the two log-evidences is the log Bayes factor for polarization. Run time grows with the number of events: large data sets can take many hours per model.
+
+### Several models or sources
+
+`run_suite.sh` runs a set of models on one source, and `run_all.sh` does this for every line of a list file (see `sources_example.txt`). Both use `--mu-model curve`, and `--no-bg-flag` by default.
+
+```bash
+cp sources_example.txt my_sources.txt      # then edit it
+./run_all.sh my_sources.txt                # one source at a time
+./run_all.sh my_sources.txt 3              # three sources at once
+python3 summarize_suite.py                 # table of Bayes factors and parameters
+```
+
+Options are set as environment variables:
+
+```bash
+MODELS="unpolarized constant pd-energy" NLIVE=250 ./run_all.sh my_sources.txt
+```
+
+| Variable | Description | Default |
+| --- | --- | --- |
+| `MODELS` | Models to run | unpolarized, constant, rotating, energy-rotating, pd-energy, pd-time |
+| `NLIVE` | Live points | 500 |
+| `CUTS` | `nocut`, `bgcut` or both; `bgcut` applies the `bg_flag` event cut | nocut |
+
+Text output is saved in `logs/`. Finished models are skipped if the command is repeated. Do not start two runs of the same source and model at the same time.
+
+---
+
 ## Data Input  
 
 QUEEN-BEE requires:
@@ -89,17 +136,14 @@ QUEEN-BEE requires:
 - Source centroid (physical pixel coordinates).
 - Optionally, background-rejected event files for faint sources.
 
-Set the modulation-factor directory near the beginning of `queen-bee.py` to the appropriate path on your machine, for example:
-
-```python
-modfact_directory = "/path/to/ixpeobssim/caldb/ixpe/gpd/cpf/modfact/"
-```
+Modulation-factor files are read from the installed `ixpeobssim` package. If `ixpeobssim` is not installed, or to use other files, give their location with `--modfact-dir /path/to/caldb/ixpe/gpd/cpf/modfact`.
 
 All other data configuration is provided through the command line:
 
 | Argument | Description | Default |
 | --- | --- | --- |
 | `--modfact` | Calibration date (YYYYMMDD), FITS filename, or absolute path | Required |
+| `--modfact-dir` | Directory of the calibration files | Installed `ixpeobssim` |
 | `--eventdir` | Event-file path template, with `{0}` replaced by the DU number (1–3) | Required |
 | `--source` | Source or analysis label used in output directory names | Required |
 | `--emin` | Minimum energy (keV) | 2.0 |
@@ -109,10 +153,22 @@ All other data configuration is provided through the command line:
 | `--reg` | Source extraction radius (arcsec) | 60 |
 | `--r-innerbg` | Inner background radius (arcsec) | 150 |
 | `--r-outerbg` | Outer background radius (arcsec) | 300 |
-| `--mu-model` | `event` (track-shape formula) or `curve` (`--modfact` calibration) | event |
+| `--mu-model` | Modulation factors: `event`, `curve` or `calibrated` (see below) | event |
 | `--no-bg-flag` | Do not apply the `bg_flag` event cut | cut applied |
 
 For example, `--modfact 20240101` resolves to `ixpe_d1_obssim20240101_mfact_v013.fits` in the configured directory. Specify the appropriate calibration date for the observation; it is not inferred from the event files. A full filename or absolute path can be supplied instead. The loader substitutes the matching DU1-DU3 files, and the `alpha075` versions for the weighted diagnostics, from the same directory.
+
+Available calibration dates include 20211209, 20220702, 20230101, 20230702, 20240101, 20240701, 20250101, 20250701, 20260101 and 20260701, depending on the installed `ixpeobssim` version. Use the latest date on or before the observation.
+
+### Modulation factors
+
+| `--mu-model` | Modulation factor of each event |
+| --- | --- |
+| `curve` | Official unweighted calibration curve at the event energy. **Recommended**, together with `--no-bg-flag`. |
+| `calibrated` | Also depends on the track weight (`W_MOM`), scaled at each energy to reproduce both the unweighted and the `alpha075` weighted calibration curves. Gives slightly smaller uncertainties. Requires `--no-bg-flag`. |
+| `event` | Original event-level track formula. It is not normalized to the official curves, so PD can be offset. |
+
+The official curves describe events without the `bg_flag` cut, so use `--no-bg-flag` with `curve`.
 
 ---
 
@@ -131,7 +187,8 @@ python3 queen-bee.py constant \
     --modfact 20240101 \
     --eventdir "/path/to/event_l2/ixpe03003401_det{0}_evt2_v01_rej_3.fits" \
     --source gx_13p1 \
-    --x-center 288.37227 --y-center 301.97537
+    --x-center 288.37227 --y-center 301.97537 \
+    --mu-model curve --no-bg-flag
 ```
 
 Use extraction regions and calibration appropriate for your observation. To run multiple models on the same dataset, the data arguments can be defined once in a Bash or Zsh terminal:
@@ -140,8 +197,9 @@ Use extraction regions and calibration appropriate for your observation. To run 
 DATA_ARGS=(
     --modfact 20240101
     --eventdir "/path/to/event_l2/ixpe03003401_det{0}_evt2_v01_rej_3.fits"
-    --source 13p1_test
+    --source gx_13p1
     --x-center 288.37227 --y-center 301.97537
+    --mu-model curve --no-bg-flag
 )
 
 python3 queen-bee.py unpolarized "${DATA_ARGS[@]}"
@@ -217,6 +275,7 @@ These options can be used with any model. Source and background events are selec
   - `<source>_scout_energy_rot_rotmax200_v4.0`
   - `<source>_scout_energy_evol_agnostic_pmaxinf_v4.0`
   - `<source>_scout_evol_agnostic_pmax0.5_v4.0`
+  - `_mucurve`, `_mucalibrated` and `_nobgflag` are added after the source name when those options are used.
 - Bilby result files and `posterior_stokes.csv` for polarized models, including q, u, PD (fraction), EVPA (degrees, −90 to +90), and slope parameters as appropriate.
 - `reference_metadata.json` for models with a reference time or energy.
 - Console printout of posterior medians, 90% credible intervals, and log-evidence with sampling uncertainty.

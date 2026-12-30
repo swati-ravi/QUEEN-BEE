@@ -1,0 +1,5 @@
+# One source per line:
+# name  event files ({0} = detector number)  centroid X  centroid Y  calibration date  source radius (arcsec)  [extra queen-bee.py options]
+my_source        /path/to/event_l2/ixpe01234567_det{0}_evt2_v01.fits  300.0  300.0  20240701  60
+my_source_2to4   /path/to/event_l2/ixpe01234567_det{0}_evt2_v01.fits  300.0  300.0  20240701  60  --emax 4
+my_source_cal    /path/to/event_l2/ixpe01234567_det{0}_evt2_v01.fits  300.0  300.0  20240701  60  --mu-model calibrated

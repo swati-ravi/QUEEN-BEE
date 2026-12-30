@@ -46,13 +46,14 @@ WELCOME_BANNER = f"""
 ============================================================
 """
 
+import importlib.util
 import logging
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 logger = logging.getLogger("queen-bee")
 
 # Default data configuration
 modfact = None
-modfact_directory = '/Users/swatiravi/anaconda3/lib/python3.11/site-packages/ixpeobssim/caldb/ixpe/gpd/cpf/modfact/'
+modfact_directory = None  # default: calibration files of the installed ixpeobssim
 eventdir = None
 source = None
 
@@ -65,6 +66,53 @@ r_innerbg = 150.0
 r_outerbg = 300.0
 mu_model = "event"
 use_bg_flag = True
+
+
+def calibrated_mu(wt, mu0, mu1, pi, du, r, r_src, r_in, r_out, min_counts=5000):
+    """
+    Track-dependent modulation factors tied to the official calibration:
+    mu = mu0 * (1 + beta * (W_MOM / mean W_MOM - 1)) at each energy.
+
+    The average matches the unweighted curve (mu0), and beta is set so that the
+    W_MOM-weighted average matches the weighted curve (mu1). Averages use
+    background-subtracted source-region events, separately for each detector.
+    """
+    mu = np.empty(len(wt))
+    ratio = r_src**2 / (r_out**2 - r_in**2)
+    sign = np.where(r <= r_src, 1.0, np.where((r > r_in) & (r <= r_out), -ratio, 0.0))
+    for d in (1, 2, 3):
+        sel = du == d
+        w, p, g = wt[sel].astype(float), pi[sel].astype(float), sign[sel]
+        step = ((p - p.min()) // 5).astype(int)
+        sums = np.array([np.bincount(step, g * v)
+                         for v in (np.ones(len(p)), w, w**2, p, mu0[sel], mu1[sel])]).T
+        rows, total = [], np.zeros(6)
+        for row in sums:
+            total = total + row
+            if total[0] >= min_counts:
+                rows.append(total)
+                total = np.zeros(6)
+        if not rows:
+            raise ValueError("Too few source events for --mu-model calibrated.")
+        rows[-1] = rows[-1] + total
+        rows = np.array(rows)
+        w_avg, w2_avg, p_avg, c0, c1 = (rows[:, 1:] / rows[:, :1]).T
+        beta = (c1 / c0 - 1) / (w2_avg / w_avg**2 - 1)
+        raw = mu0[sel] * (1 + np.interp(p, p_avg, beta) * (w / np.interp(p, p_avg, w_avg) - 1))
+        mu[sel] = np.clip(raw, 0, 1)
+        logger.info(f"Calibrated mu, DU{d}: energy (keV) {np.round(0.04 * p_avg[::4], 1)}, "
+                    f"beta {np.round(beta[::4], 2)}, clipped {100 * np.mean(raw != mu[sel]):.2f}%")
+    return mu
+
+
+def installed_modfact_directory():
+    """
+    Locate the modulation-factor files of the installed ixpeobssim package.
+    """
+    package = importlib.util.find_spec("ixpeobssim")
+    if package is None or not package.submodule_search_locations:
+        return None
+    return Path(package.submodule_search_locations[0]) / "caldb/ixpe/gpd/cpf/modfact"
 
 
 def resolve_modfact_path(filename, directory=None):
@@ -305,6 +353,8 @@ def setup(tmin=None, tmax=None, return_phase=False):
 
     evtq_bg = 0.5 * events['Q'][conditions][time_mask][conditions_bg]
     evtu_bg = 0.5 * events['U'][conditions][time_mask][conditions_bg]
+    if mu_model == "calibrated":
+        mu2 = calibrated_mu(wt1, mu0, mu1, pi, du, r, reg, rmin_bg, rmax_bg)
     mu_bg = mu2[conditions_bg]
 
     count_bg = nbg 
@@ -1091,6 +1141,11 @@ if __name__ == "__main__":
     )
 
     data_options.add_argument(
+        "--modfact-dir", default=None,
+        help="Directory of the calibration files (default: the installed ixpeobssim)"
+    )
+
+    data_options.add_argument(
         "--eventdir", required=True,
         help="Event-file path template, with {0} replaced by the DU number"
     )
@@ -1136,8 +1191,8 @@ if __name__ == "__main__":
     )
 
     data_options.add_argument(
-        "--mu-model", choices=("event", "curve"), default="event",
-        help="Modulation factors: event-level formula or --modfact calibration curve (default: event)"
+        "--mu-model", choices=("event", "curve", "calibrated"), default="event",
+        help="Modulation factors: event-level formula, calibration curve, or track-dependent factors calibrated to the official curves (default: event)"
     )
 
     data_options.add_argument(
@@ -1223,8 +1278,10 @@ if __name__ == "__main__":
 
     mu_model = args.mu_model
     use_bg_flag = not args.no_bg_flag
-    if mu_model == "curve":
-        source += "_mucurve"
+    if mu_model == "calibrated" and use_bg_flag:
+        parser.error("--mu-model calibrated requires --no-bg-flag")
+    if mu_model != "event":
+        source += "_mu" + mu_model
     if not use_bg_flag:
         source += "_nobgflag"
 
@@ -1239,10 +1296,12 @@ if __name__ == "__main__":
     if not (0 < reg <= r_innerbg < r_outerbg):
         parser.error("Extraction radii must satisfy 0 < reg <= r-innerbg < r-outerbg")
 
+    modfact_directory = args.modfact_dir or modfact_directory or installed_modfact_directory()
     calibration = resolve_modfact_path(modfact, modfact_directory)
 
     if not calibration.is_file():
-        parser.error(f"Modulation-factor file not found: {calibration}")
+        parser.error(f"Modulation-factor file not found: {calibration}. "
+                     "Install ixpeobssim or set --modfact-dir.")
 
     try:
         event_paths = [Path(eventdir.format(i)) for i in range(1, 4)]

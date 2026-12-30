@@ -1,0 +1,14 @@
+# System and Python files
+.DS_Store
+__pycache__/
+
+# Data and run output
+*.fits
+logs/
+*_scout_*/
+*_partial_*/
+
+# Personal source lists
+*.txt
+!requirements.txt
+!sources_example.txt
