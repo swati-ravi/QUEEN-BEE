@@ -64,11 +64,11 @@ y_center = 300.0
 reg = 60.0
 r_innerbg = 150.0
 r_outerbg = 300.0
-mu_model = "event"
-use_bg_flag = True
+mu_model = "calibrated"
+use_bg_flag = False
 
 
-def calibrated_mu(wt, mu0, mu1, pi, du, r, r_src, r_in, r_out, min_counts=5000):
+def calibrated_mu(wt, mu0, mu1, pi, du, r, r_src, r_in, r_out):
     """
     Track-dependent modulation factors tied to the official calibration:
     mu = mu0 * (1 + beta * (W_MOM / mean W_MOM - 1)) at each energy.
@@ -86,6 +86,8 @@ def calibrated_mu(wt, mu0, mu1, pi, du, r, r_src, r_in, r_out, min_counts=5000):
         step = ((p - p.min()) // 5).astype(int)
         sums = np.array([np.bincount(step, g * v)
                          for v in (np.ones(len(p)), w, w**2, p, mu0[sel], mu1[sel])]).T
+        # Energy steps of at least 5000 source events, or fewer for faint sources
+        min_counts = np.clip(sums[:, 0].sum() / 10, 500, 5000)
         rows, total = [], np.zeros(6)
         for row in sums:
             total = total + row
@@ -93,7 +95,7 @@ def calibrated_mu(wt, mu0, mu1, pi, du, r, r_src, r_in, r_out, min_counts=5000):
                 rows.append(total)
                 total = np.zeros(6)
         if not rows:
-            raise ValueError("Too few source events for --mu-model calibrated.")
+            raise ValueError(f"DU{d} has fewer than 500 source events: use --mu-model curve.")
         rows[-1] = rows[-1] + total
         rows = np.array(rows)
         w_avg, w2_avg, p_avg, c0, c1 = (rows[:, 1:] / rows[:, :1]).T
@@ -1191,13 +1193,17 @@ if __name__ == "__main__":
     )
 
     data_options.add_argument(
-        "--mu-model", choices=("event", "curve", "calibrated"), default="event",
-        help="Modulation factors: event-level formula, calibration curve, or track-dependent factors calibrated to the official curves (default: event)"
+        "--mu-model", choices=("event", "curve", "calibrated"), default="calibrated",
+        help="Modulation factors: event-level formula, calibration curve, or track-dependent factors calibrated to the official curves (default: calibrated)"
     )
 
     data_options.add_argument(
-        "--no-bg-flag", action="store_true",
-        help="Do not apply the bg_flag event cut"
+        "--bg-flag", action="store_true",
+        help="Apply the bg_flag event cut (not available with --mu-model calibrated)"
+    )
+
+    data_options.add_argument(
+        "--no-bg-flag", action="store_true", help=argparse.SUPPRESS  # now the default
     )
 
     parser.add_argument(
@@ -1277,9 +1283,9 @@ if __name__ == "__main__":
         parser.error("--source must not be empty")
 
     mu_model = args.mu_model
-    use_bg_flag = not args.no_bg_flag
+    use_bg_flag = args.bg_flag and not args.no_bg_flag
     if mu_model == "calibrated" and use_bg_flag:
-        parser.error("--mu-model calibrated requires --no-bg-flag")
+        parser.error("--bg-flag requires --mu-model curve or event")
     if mu_model != "event":
         source += "_mu" + mu_model
     if not use_bg_flag:

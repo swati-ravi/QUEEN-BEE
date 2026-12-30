@@ -13,9 +13,10 @@ for cut in ${CUTS:-nocut}; do
         old=$(sed -n "s/.*output will be saved to '\(.*\)'.*/\1/p" "$log" 2>/dev/null | tail -1)
         [ -n "$old" ] && [ -d "$old" ] && mv "$old" "${old}_partial_$(date +%Y%m%d%H%M%S)"
         opts=(--source "$name" --eventdir "$events" --x-center "$x" --y-center "$y"
-              --modfact "$cal" --reg "$reg" --mu-model curve "$@")
-        [ "$cut" = nocut ] && opts+=(--no-bg-flag)
+              --modfact "$cal" --reg "$reg")
+        [ "$cut" = bgcut ] && opts+=(--mu-model curve --bg-flag)
         [ "$model" = unpolarized ] || opts+=(--nlive "${NLIVE:-500}")
+        opts+=("$@")
         echo "$(date +%H:%M) $name $cut $model"
         python3 -W ignore queen-bee.py "$model" "${opts[@]}" > "$log" 2>&1 || echo "    FAILED: see $log"
     done

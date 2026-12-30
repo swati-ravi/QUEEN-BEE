@@ -89,20 +89,18 @@ Dependencies are listed in `requirements.txt`. Core packages include:
 ```bash
 python3 queen-bee.py unpolarized --source my_source \
     --eventdir "/path/to/event_l2/ixpe01234567_det{0}_evt2_v01.fits" \
-    --x-center 300 --y-center 300 --modfact 20240701 \
-    --mu-model curve --no-bg-flag
+    --x-center 300 --y-center 300 --modfact 20240701
 
 python3 queen-bee.py constant --source my_source \
     --eventdir "/path/to/event_l2/ixpe01234567_det{0}_evt2_v01.fits" \
-    --x-center 300 --y-center 300 --modfact 20240701 \
-    --mu-model curve --no-bg-flag
+    --x-center 300 --y-center 300 --modfact 20240701
 ```
 
 The difference between the two log-evidences is the log Bayes factor for polarization. Run time grows with the number of events: large data sets can take many hours per model.
 
 ### Several models or sources
 
-`run_suite.sh` runs a set of models on one source, and `run_all.sh` does this for every line of a list file (see `sources_example.txt`). Both use `--mu-model curve`, and `--no-bg-flag` by default.
+`run_suite.sh` runs a set of models on one source, and `run_all.sh` does this for every line of a list file (see `sources_example.txt`). Extra `queen-bee.py` options can be added at the end of a line.
 
 ```bash
 cp sources_example.txt my_sources.txt      # then edit it
@@ -121,7 +119,7 @@ MODELS="unpolarized constant pd-energy" NLIVE=250 ./run_all.sh my_sources.txt
 | --- | --- | --- |
 | `MODELS` | Models to run | unpolarized, constant, rotating, energy-rotating, pd-energy, pd-time |
 | `NLIVE` | Live points | 500 |
-| `CUTS` | `nocut`, `bgcut` or both; `bgcut` applies the `bg_flag` event cut | nocut |
+| `CUTS` | `nocut`, `bgcut` or both; `bgcut` applies the `bg_flag` event cut with `--mu-model curve` | nocut |
 
 Text output is saved in `logs/`. Finished models are skipped if the command is repeated. Do not start two runs of the same source and model at the same time.
 
@@ -153,8 +151,8 @@ All other data configuration is provided through the command line:
 | `--reg` | Source extraction radius (arcsec) | 60 |
 | `--r-innerbg` | Inner background radius (arcsec) | 150 |
 | `--r-outerbg` | Outer background radius (arcsec) | 300 |
-| `--mu-model` | Modulation factors: `event`, `curve` or `calibrated` (see below) | event |
-| `--no-bg-flag` | Do not apply the `bg_flag` event cut | cut applied |
+| `--mu-model` | Modulation factors: `calibrated`, `curve` or `event` (see below) | calibrated |
+| `--bg-flag` | Apply the `bg_flag` event cut; requires `curve` or `event` | no cut |
 
 For example, `--modfact 20240101` resolves to `ixpe_d1_obssim20240101_mfact_v013.fits` in the configured directory. Specify the appropriate calibration date for the observation; it is not inferred from the event files. A full filename or absolute path can be supplied instead. The loader substitutes the matching DU1-DU3 files, and the `alpha075` versions for the weighted diagnostics, from the same directory.
 
@@ -164,11 +162,15 @@ Available calibration dates include 20211209, 20220702, 20230101, 20230702, 2024
 
 | `--mu-model` | Modulation factor of each event |
 | --- | --- |
-| `curve` | Official unweighted calibration curve at the event energy. **Recommended**, together with `--no-bg-flag`. |
-| `calibrated` | Also depends on the track weight (`W_MOM`), scaled at each energy to reproduce both the unweighted and the `alpha075` weighted calibration curves. Gives slightly smaller uncertainties. Requires `--no-bg-flag`. |
+| `calibrated` | **Default.** Depends on energy and track weight (`W_MOM`), scaled at each energy to reproduce both the official unweighted and `alpha075` weighted calibration curves. Requires `W_MOM` values and at least 500 source events per detector (and per phase bin). |
+| `curve` | Official unweighted calibration curve at the event energy. Slightly larger uncertainties. |
 | `event` | Original event-level track formula. It is not normalized to the official curves, so PD can be offset. |
 
-The official curves describe events without the `bg_flag` cut, so use `--no-bg-flag` with `curve`.
+With `calibrated`, the log reports `beta` for each detector (1 means that modulation is proportional to track weight) and the percentage of events whose factor was limited to 0-1. Values of `beta` far from 1, or more than about 1% of events limited, suggest checking the data or using `curve`.
+
+For faint sources the energy steps are coarser. In simulations with 1,000 source events per detector, PD was about 5% low (relative), well below the statistical uncertainty; with 10,000 it was 1-2% low.
+
+The official curves describe events without the `bg_flag` cut. Before this update, `event` with the cut was the default; use `--mu-model event --bg-flag` to reproduce those runs.
 
 ---
 
@@ -187,8 +189,7 @@ python3 queen-bee.py constant \
     --modfact 20240101 \
     --eventdir "/path/to/event_l2/ixpe03003401_det{0}_evt2_v01_rej_3.fits" \
     --source gx_13p1 \
-    --x-center 288.37227 --y-center 301.97537 \
-    --mu-model curve --no-bg-flag
+    --x-center 288.37227 --y-center 301.97537
 ```
 
 Use extraction regions and calibration appropriate for your observation. To run multiple models on the same dataset, the data arguments can be defined once in a Bash or Zsh terminal:
@@ -199,7 +200,6 @@ DATA_ARGS=(
     --eventdir "/path/to/event_l2/ixpe03003401_det{0}_evt2_v01_rej_3.fits"
     --source gx_13p1
     --x-center 288.37227 --y-center 301.97537
-    --mu-model curve --no-bg-flag
 )
 
 python3 queen-bee.py unpolarized "${DATA_ARGS[@]}"
