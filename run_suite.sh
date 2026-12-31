@@ -9,15 +9,20 @@ for cut in ${CUTS:-nocut}; do
         if grep -q "^Finished model" "$log" 2>/dev/null; then
             echo "$(date +%H:%M) $name $cut $model already done"; continue
         fi
-        # Set aside the output folder of an interrupted run
+        # Continue an interrupted run from its checkpoint, or set its folder aside if it has none
         old=$(sed -n "s/.*output will be saved to '\(.*\)'.*/\1/p" "$log" 2>/dev/null | tail -1)
-        [ -n "$old" ] && [ -d "$old" ] && mv "$old" "${old}_partial_$(date +%Y%m%d%H%M%S)"
+        resume=
+        if [ -n "$old" ] && [ -d "$old" ]; then
+            if ls "$old"/*_resume.pickle > /dev/null 2>&1; then resume=yes
+            else mv "$old" "${old}_partial_$(date +%Y%m%d%H%M%S)"; fi
+        fi
         opts=(--source "$name" --eventdir "$events" --x-center "$x" --y-center "$y"
               --modfact "$cal" --reg "$reg")
         [ "$cut" = bgcut ] && opts+=(--mu-model curve --bg-flag)
         [ "$model" = unpolarized ] || opts+=(--nlive "${NLIVE:-500}")
         opts+=("$@")
-        echo "$(date +%H:%M) $name $cut $model"
-        python3 -W ignore queen-bee.py "$model" "${opts[@]}" > "$log" 2>&1 || echo "    FAILED: see $log"
+        if [ "$resume" ]; then opts+=(--resume); else : > "$log"; fi
+        echo "$(date +%H:%M) $name $cut $model${resume:+ (continuing)}"
+        python3 -W ignore queen-bee.py "$model" "${opts[@]}" >> "$log" 2>&1 || echo "    FAILED: see $log"
     done
 done

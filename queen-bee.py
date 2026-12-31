@@ -107,6 +107,9 @@ def calibrated_mu(wt, mu0, mu1, pi, du, r, r_src, r_in, r_out):
     return mu
 
 
+resume_run = False
+
+
 def installed_modfact_directory():
     """
     Locate the modulation-factor files of the installed ixpeobssim package.
@@ -546,7 +549,7 @@ def scout_const(nlive=500, outdir=None, plot=False, safemode=False):
         safe_tag = "_safe" if safemode else ""
         outdir = f"{source}_scout_const{safe_tag}_v{__version__}"
 
-    if Path(outdir).exists():
+    if Path(outdir).exists() and not resume_run:
         raise FileExistsError(
             f"Output directory already exists: {outdir}"
         )
@@ -554,7 +557,7 @@ def scout_const(nlive=500, outdir=None, plot=False, safemode=False):
     result = bilby.run_sampler(
         likelihood, uniform_circular_prior,
         sampler="dynesty", nlive=nlive,
-        outdir=outdir, resume=False
+        outdir=outdir, resume=resume_run
     )
 
     return summarize_result(result, outdir, plot=plot)
@@ -612,7 +615,7 @@ def scout_rot(rotrate_max=200, nlive=500, outdir=None, plot=False, safemode=Fals
         safe_tag = "_safe" if safemode else ""
         outdir = f"{source}_scout_rot{safe_tag}{rate_tag}_v{__version__}"
 
-    if Path(outdir).exists():
+    if Path(outdir).exists() and not resume_run:
         raise FileExistsError(
             f"Output directory already exists: {outdir}"
         )
@@ -620,7 +623,7 @@ def scout_rot(rotrate_max=200, nlive=500, outdir=None, plot=False, safemode=Fals
     result = bilby.run_sampler(
         likelihood, uniform_circular_prior,
         sampler="dynesty", nlive=nlive,
-        outdir=outdir, resume=False
+        outdir=outdir, resume=resume_run
     )
 
     return summarize_result(
@@ -717,7 +720,7 @@ def scout_polar_prior(rotating=False, psi0_deg=None, sigma_deg=None,
             f"v{__version__}"
         )
 
-    if Path(outdir).exists():
+    if Path(outdir).exists() and not resume_run:
         raise FileExistsError(
             f"Output directory already exists: {outdir}"
         )
@@ -729,7 +732,7 @@ def scout_polar_prior(rotating=False, psi0_deg=None, sigma_deg=None,
         nlive=nlive,
         outdir=outdir,
         label=model,
-        resume=False
+        resume=resume_run
     )
 
     return summarize_result(
@@ -791,7 +794,7 @@ def scout_energy_rot(rotrate_max=200, safemode=False, nlive=500, outdir=None, pl
             f"rotmax{rotrate_max:g}_v{__version__}"
         )
 
-    if Path(outdir).exists():
+    if Path(outdir).exists() and not resume_run:
         raise FileExistsError(
             f"Output directory already exists: {outdir}"
         )
@@ -803,7 +806,7 @@ def scout_energy_rot(rotrate_max=200, safemode=False, nlive=500, outdir=None, pl
         nlive=nlive,
         outdir=outdir,
         label="energy_rotating",
-        resume=False
+        resume=resume_run
     )
 
     return summarize_result(
@@ -869,7 +872,7 @@ def scout_energy_evol(p_rate_max=np.inf, safemode=False, psi0_deg=None, sigma_de
             f"pmax{p_rate_max:g}_v{__version__}"
         )
 
-    if Path(outdir).exists():
+    if Path(outdir).exists() and not resume_run:
         raise FileExistsError(
             f"Output directory already exists: {outdir}"
         )
@@ -881,7 +884,7 @@ def scout_energy_evol(p_rate_max=np.inf, safemode=False, psi0_deg=None, sigma_de
         nlive=nlive,
         outdir=outdir,
         label="pd_energy",
-        resume=False
+        resume=resume_run
     )
 
     posterior = result.posterior
@@ -969,7 +972,7 @@ def scout_evol(p_rate_max=0.5, safemode=False, psi0_deg=None,
             f"pmax{p_rate_max:g}_v{__version__}"
         )
 
-    if Path(outdir).exists():
+    if Path(outdir).exists() and not resume_run:
         raise FileExistsError(
             f"Output directory already exists: {outdir}"
         )
@@ -981,7 +984,7 @@ def scout_evol(p_rate_max=0.5, safemode=False, psi0_deg=None,
         nlive=nlive,
         outdir=outdir,
         label="pd_time",
-        resume=False
+        resume=resume_run
     )
 
     posterior = result.posterior
@@ -1153,6 +1156,11 @@ if __name__ == "__main__":
     )
 
     data_options.add_argument(
+        "--resume", action="store_true",
+        help="Continue an interrupted fit from its last checkpoint"
+    )
+
+    data_options.add_argument(
         "--source", required=True,
         help="Source or analysis label"
     )
@@ -1283,6 +1291,7 @@ if __name__ == "__main__":
         parser.error("--source must not be empty")
 
     mu_model = args.mu_model
+    resume_run = args.resume
     use_bg_flag = args.bg_flag and not args.no_bg_flag
     if mu_model == "calibrated" and use_bg_flag:
         parser.error("--bg-flag requires --mu-model curve or event")
