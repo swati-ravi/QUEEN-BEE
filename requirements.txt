@@ -5,4 +5,4 @@ bilby<3
 mpmath
 matplotlib
 corner
-dynesty
+dynesty<3
